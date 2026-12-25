@@ -145,3 +145,61 @@ function a()
     return 1;
 }
 call_user_func($_GET["x"]);
+INPUT
+if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){if($q){ $dead = "x"; foo(); }}}}}}}}}}}}}}}}}}}}}}}}}}
+OUTPUT
+if ($q) {
+    if ($q) {
+        if ($q) {
+            if ($q) {
+                if ($q) {
+                    if ($q) {
+                        if ($q) {
+                            if ($q) {
+                                if ($q) {
+                                    if ($q) {
+                                        if ($q) {
+                                            if ($q) {
+                                                if ($q) {
+                                                    if ($q) {
+                                                        if ($q) {
+                                                            if ($q) {
+                                                                if ($q) {
+                                                                    if ($q) {
+                                                                        if ($q) {
+                                                                            if ($q) {
+                                                                                if ($q) {
+                                                                                    if ($q) {
+                                                                                        if ($q) {
+                                                                                            if ($q) {
+                                                                                                if ($q) {
+                                                                                                    if ($q) {
+                                                                                                        foo();
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+OPTIONS
+remove-dead-code
