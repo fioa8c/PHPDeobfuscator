@@ -26,4 +26,10 @@ class AttrName
      * operand, so a node can carry both.
      */
     const LVALUE = 'lvalue';
+    /** Set by GlobalEffects on a function-like node: what its body does to globals. */
+    const GLOBAL_EFFECTS = 'globalEffects';
+    /** Set by GlobalEffects on the file's top-level statements: their place in it. */
+    const GLOBAL_ORDER = 'globalOrder';
+    /** Set on the closure FuncCallReducer builds to reduce a call: its body runs now. */
+    const INLINED_BODY = 'inlinedBody';
 }

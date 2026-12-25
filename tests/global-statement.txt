@@ -1,0 +1,341 @@
+INPUT
+$x = "old";
+$k = "kept";
+function g()
+{
+    global $x, $k;
+    $x = "new" . $k;
+}
+echo $x;
+g();
+echo $x;
+echo $k;
+OUTPUT
+$x = "old";
+$k = "kept";
+function g()
+{
+    global $x, $k;
+    $x = "newkept";
+}
+echo "old";
+g();
+echo $x;
+echo "kept";
+INPUT
+$t = ["old"];
+function g()
+{
+    global $t;
+    $t[0] = "new";
+}
+echo $t[0];
+OUTPUT
+$t = ["old"];
+function g()
+{
+    global $t;
+    $t[0] = "new";
+}
+echo "old";
+INPUT
+$x = "old";
+h($q);
+echo $x;
+function g($q)
+{
+    global $x;
+    $x = $q;
+}
+function h($q)
+{
+    g($q);
+}
+OUTPUT
+$x = "old";
+h($q);
+echo $x;
+function g($q)
+{
+    global $x;
+    $x = $q;
+}
+function h($q)
+{
+    g($q);
+}
+INPUT
+$x = "old";
+class C
+{
+    function __construct()
+    {
+        global $x;
+        $x = "new";
+    }
+    function m()
+    {
+        global $x;
+        $x = "newer";
+    }
+}
+$c = new C();
+echo $x;
+$x = "old";
+$c->other();
+echo $x;
+$c->m();
+echo $x;
+OUTPUT
+$x = "old";
+class C
+{
+    function __construct()
+    {
+        global $x;
+        $x = "new";
+    }
+    function m()
+    {
+        global $x;
+        $x = "newer";
+    }
+}
+$c = new C();
+echo $x;
+$x = "old";
+$c->other();
+echo "old";
+$c->m();
+echo $x;
+INPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+$d = "strrev";
+$d($z);
+echo $x;
+array_map("trim", $z);
+echo $x;
+array_map("g", $z);
+echo $x;
+$x = "old";
+$z();
+echo $x;
+OUTPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+$d = "strrev";
+strrev($z);
+echo "old";
+array_map("trim", $z);
+echo "old";
+array_map("g", $z);
+echo $x;
+$x = "old";
+$z();
+echo $x;
+INPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+for ($i = 0; $i < 2; $i++) {
+    echo $x;
+    g();
+}
+OUTPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+for ($i = 0; $i < 2; $i++) {
+    echo $x;
+    g();
+}
+INPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+    return "r";
+}
+echo g();
+echo $x;
+OUTPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+    return "r";
+}
+echo g();
+echo $x;
+INPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+function h()
+{
+    global $x;
+    $x = "mine";
+    echo $x;
+    g();
+    echo $x;
+}
+OUTPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+function h()
+{
+    global $x;
+    $x = "mine";
+    echo "mine";
+    g();
+    echo $x;
+}
+INPUT
+$x = "old";
+$t = ["strrev"];
+$t[] = "trim";
+function f()
+{
+    global $x, $t;
+    echo $x;
+    $t[1]($z);
+}
+$x = $q;
+f();
+OUTPUT
+$x = "old";
+$t = ["strrev"];
+$t[] = "trim";
+function f()
+{
+    global $x, $t;
+    echo $x;
+    trim($z);
+}
+$x = $q;
+f();
+INPUT
+$x = "old";
+f();
+$x = "new";
+f();
+function f()
+{
+    global $x;
+    echo $x;
+}
+OUTPUT
+$x = "old";
+f();
+$x = "new";
+f();
+function f()
+{
+    global $x;
+    echo $x;
+}
+INPUT
+$x = "old";
+function f($a)
+{
+    global $x;
+    return $x . $a;
+}
+function h()
+{
+    echo f("1");
+}
+echo f("1");
+$x = "new";
+echo f("1");
+h();
+OUTPUT
+$x = "old";
+function f($a)
+{
+    global $x;
+    return $x . $a;
+}
+function h()
+{
+    echo f("1");
+}
+echo "old1";
+$x = "new";
+echo "new1";
+h();
+INPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+function dec($s)
+{
+    $f = "str" . "rev";
+    return $f($s);
+}
+echo dec("cba");
+echo $x;
+OUTPUT
+$x = "old";
+function g()
+{
+    global $x;
+    $x = "new";
+}
+function dec($s)
+{
+    $f = "strrev";
+    return strrev($s);
+}
+echo "abc";
+echo "old";
+INPUT
+$x = "old";
+$unused = "junk";
+f();
+$x = "new";
+f();
+function f()
+{
+    global $x;
+    echo $x;
+}
+OUTPUT
+$x = "old";
+f();
+$x = "new";
+f();
+function f()
+{
+    global $x;
+    echo $x;
+}
+OPTIONS
+remove-dead-code
