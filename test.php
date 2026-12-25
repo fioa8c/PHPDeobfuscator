@@ -10,6 +10,8 @@ $testdir = dirname(__FILE__) . '/tests';
 
 $d = opendir($testdir);
 
+$failures = 0; // failed cases; decides the exit code
+
 while ($testfile = readdir($d)) {
     if ($testfile === '.' || $testfile === '..') {
         continue;
@@ -91,15 +93,17 @@ while ($testfile = readdir($d)) {
             echo "Test $name failed:\n";
             echo "Exception: " . $e->getMessage() . "\n";
             echo $e->getTraceAsString() . "\n";
+            $failures++;
             continue;
         } finally {
             restore_error_handler();
         }
         if ($diagnostics) {
             echo "Test $name failed (diagnostics):\n";
-            foreach ($diagnostics as $d) {
-                echo "[]: $d\n";
+            foreach ($diagnostics as $diagnostic) {
+                echo "[]: $diagnostic\n";
             }
+            $failures++;
             continue;
         }
         $expect = "<?php\n\n" . trim(implode('', $test['output']));
@@ -172,6 +176,8 @@ while ($testfile = readdir($d)) {
         }
         if ($deobfPass && $analysisPass && $analysisTextPass && $analysisJsonPass) {
             echo "Test $name pass\n";
+        } else {
+            $failures++;
         }
     }
 }
@@ -207,6 +213,7 @@ foreach ($normCases as $i => $case) {
         echo "Test $name failed:\n";
         echo "Expected: {$case[1]}\n";
         echo "Got:      {$got}\n";
+        $failures++;
     }
 }
 
@@ -233,5 +240,11 @@ foreach ($readCases as $i => $case) {
     } else {
         echo "Test $name failed:\n";
         echo 'Expected readable=' . ($case[1] ? 'true' : 'false') . ', got ' . ($v['readable'] ? 'true' : 'false') . " ({$v['reason']})\n";
+        $failures++;
     }
+}
+
+if ($failures > 0) {
+    echo "\n$failures case(s) failed\n";
+    exit(1);
 }

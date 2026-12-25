@@ -554,7 +554,14 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         // folds to an int rather than garbage.
         $bare = ltrim($name, '\\');
         if (defined($bare) && !$this->isHostConstant($bare)) {
-            $value = constant($bare);
+            // Reading a deprecated constant (MHASH_* since PHP 8.5) raises a
+            // diagnostic; the value is still right and the noise is ours to drop.
+            set_error_handler(static function () { return true; }, E_DEPRECATED);
+            try {
+                $value = constant($bare);
+            } finally {
+                restore_error_handler();
+            }
             if (is_scalar($value) || $value === null) {
                 return new ScalarValue($value);
             }
