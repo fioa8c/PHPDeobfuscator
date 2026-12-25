@@ -1,0 +1,112 @@
+INPUT
+f(1);
+exit;
+echo "dead";
+function f($a) { system($_GET["c"]); }
+OUTPUT
+f(1);
+exit;
+function f($a)
+{
+    system($_GET["c"]);
+}
+ANALYSIS
+sources:
+  in-function:f  line 7  $_GET['c']
+sinks:
+  in-function:f  os_exec  line 7  system (tainted by $_GET)
+INPUT
+Q::r();
+return;
+class Q { static function r() { system($_GET["c"]); } }
+OUTPUT
+Q::r();
+return;
+class Q
+{
+    static function r()
+    {
+        system($_GET["c"]);
+    }
+}
+INPUT
+E::r();
+exit;
+enum E { case A; static function r() { system($_GET["c"]); } }
+OUTPUT
+E::r();
+exit;
+enum E
+{
+    case A;
+    static function r()
+    {
+        system($_GET["c"]);
+    }
+}
+INPUT
+f(1);
+exit;
+L:
+function f($a) { system($_GET["c"]); }
+OUTPUT
+f(1);
+exit;
+function f($a)
+{
+    system($_GET["c"]);
+}
+INPUT
+goto X;
+function f() { return h(); }
+X:
+g();
+__halt_compiler();DATA
+OUTPUT
+g();
+function f()
+{
+    return h();
+}
+__halt_compiler();DATA
+INPUT
+g();
+exit;
+__halt_compiler();DATA
+OUTPUT
+g();
+exit;
+__halt_compiler();DATA
+INPUT
+namespace A;
+f(1);
+exit;
+use B\C;
+function f($a) { return new C(); }
+OUTPUT
+namespace A;
+
+f(1);
+exit;
+use B\C;
+function f($a)
+{
+    return new C();
+}
+INPUT
+function o() { return g(); function p() { echo 2; } }
+OUTPUT
+function o()
+{
+    return g();
+}
+INPUT
+eval('exit; function ev() { system($_GET["c"]); }');
+OUTPUT
+eval /* PHPDeobfuscator eval output */ {
+    exit;
+    function ev()
+    {
+        system($_GET["c"]);
+    }
+};
