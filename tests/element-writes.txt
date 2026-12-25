@@ -1,0 +1,108 @@
+INPUT
+$a = ["k"];
+$a[1] = $_GET["x"];
+echo implode(",", $a);
+echo $a[0];
+OUTPUT
+$a = ["k"];
+$a[1] = $_GET["x"];
+echo implode(",", $a);
+echo "k";
+INPUT
+$a = ["k"];
+$a[] = $q;
+echo count($a);
+OUTPUT
+$a = ["k"];
+$a[] = $q;
+echo count($a);
+INPUT
+$a = ["k"];
+$a["x"]["y"]["z"] = "v";
+echo count($a);
+echo $a[0];
+OUTPUT
+$a = ["k"];
+$a["x"]["y"]["z"] = "v";
+echo count($a);
+echo "k";
+INPUT
+$a = null;
+$a["x"]["y"] = "v";
+echo json_encode($a);
+OUTPUT
+$a = null;
+$a["x"]["y"] = "v";
+echo json_encode($a);
+INPUT
+$a = ["k"];
+$a[1]++;
+--$a[2];
+echo implode(",", $a);
+OUTPUT
+$a = ["k"];
+$a[1]++;
+--$a[2];
+echo implode(",", $a);
+INPUT
+$n = "verified";
+${$GLOBALS["unknown"]}++;
+show($$n);
+OUTPUT
+$n = "verified";
+${$GLOBALS["unknown"]}++;
+show($verified);
+INPUT
+$a = ["k"];
+$r =& $a[1];
+$r = $q;
+echo implode(",", $a);
+OUTPUT
+$a = ["k"];
+$r =& $a[1];
+$r = $q;
+echo implode(",", $a);
+INPUT
+$o = new stdClass();
+$o->p = ["k"];
+$o->p[1] = $q;
+echo implode(",", $o->p);
+OUTPUT
+$o = new stdClass();
+$o->p = ["k"];
+$o->p[1] = $q;
+echo implode(",", $o->p);
+INPUT
+$t = "abc";
+$t[1] = $q;
+echo $t;
+OUTPUT
+$t = "abc";
+$t[1] = $q;
+echo $t;
+INPUT
+$t = "abc";
+function g($q)
+{
+    global $t;
+    $t[1] = $q;
+}
+g($q);
+echo $t;
+OUTPUT
+$t = "abc";
+function g($q)
+{
+    global $t;
+    $t[1] = $q;
+}
+g($q);
+echo $t;
+INPUT
+$x = "old";
+$GLOBALS["n"]["m"] = $q;
+echo $x;
+OUTPUT
+$x = "old";
+$GLOBALS["n"]["m"] = $q;
+echo "old";

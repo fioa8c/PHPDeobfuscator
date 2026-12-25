@@ -1,0 +1,112 @@
+INPUT
+$x = "old";
+list("k" => $x) = $q;
+echo $x;
+OUTPUT
+$x = "old";
+list("k" => $x) = $q;
+echo $x;
+INPUT
+$x = "old";
+list(list("k" => $x)) = $q;
+echo $x;
+OUTPUT
+$x = "old";
+list(list("k" => $x)) = $q;
+echo $x;
+INPUT
+$x = "old";
+foreach ($q as list("k" => $x)) {
+    echo $x;
+}
+echo $x;
+OUTPUT
+$x = "old";
+foreach ($q as list("k" => $x)) {
+    echo $x;
+}
+echo $x;
+INPUT
+$b = "old";
+[, $b] = $q;
+echo $b;
+OUTPUT
+$b = "old";
+[, $b] = $q;
+echo $b;
+INPUT
+$x = "old";
+foreach ($q as [, $x]) {
+    echo $x;
+}
+echo $x;
+OUTPUT
+$x = "old";
+foreach ($q as [, $x]) {
+    echo $x;
+}
+echo $x;
+INPUT
+$a = array(array(1) => 2);
+echo "a" . "b";
+OUTPUT
+$a = array(array(1) => 2);
+echo "ab";
+INPUT
+$a = ["x"];
+echo $a[[1]];
+echo "a" . "b";
+OUTPUT
+$a = ["x"];
+echo $a[[1]];
+echo "ab";
+INPUT
+$a = array(1.5 => "x", null => "y");
+echo $a[1], $a[1.7], $a[""], $a[null];
+OUTPUT
+$a = array(1.5 => "x", null => "y");
+echo "x", "x", "y", "y";
+INPUT
+$a = ["" => "x"];
+$a[null] = "z";
+echo $a[""];
+OUTPUT
+$a = ["" => "x"];
+$a[null] = "z";
+echo "z";
+INPUT
+$n = ["x"];
+$x = "old";
+$$n = "new";
+echo $x;
+OUTPUT
+$n = ["x"];
+$x = "old";
+${$n} = "new";
+echo $x;
+INPUT
+$n = 5;
+$$n = "new";
+echo $$n;
+OUTPUT
+$n = 5;
+${$n} = "new";
+echo "new";
+INPUT
+$n = "a b";
+$$n = "new";
+echo $$n;
+OUTPUT
+$n = "a b";
+${$n} = "new";
+echo "new";
+INPUT
+$o = new stdClass();
+$n = ["x"];
+$o->$n = 1;
+echo "a" . "b";
+OUTPUT
+$o = new stdClass();
+$n = ["x"];
+$o->{$n} = 1;
+echo "ab";

@@ -76,6 +76,12 @@ class ByReference implements ValRef
         return "ByRef{{$this->variable} in scope {$this->scope}}";
     }
 
+    /** The value at the end of the reference chain; throws if it is unknown. */
+    public function getTarget(): ValRef
+    {
+        return $this->getVal();
+    }
+
     public function getVariable()
     {
         return $this->variable;
