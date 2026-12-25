@@ -4,6 +4,7 @@ namespace PHPDeobfuscator\Reducer;
 
 use PhpParser\Node;
 
+use PHPDeobfuscator\AttrName;
 use PHPDeobfuscator\FunctionSandbox;
 use PHPDeobfuscator\Reducer\EvalReducer;
 use PHPDeobfuscator\Resolver;
@@ -70,6 +71,19 @@ class FuncCallReducer extends AbstractReducer
     }
 
     public function reduceFunctionCall(Node\Expr\FuncCall $node)
+    {
+        $replacement = null;
+        try {
+            return $replacement = $this->replaceFunctionCall($node);
+        } finally {
+            if ($replacement === null) {
+                // The call stays: it may change globals when it runs.
+                $this->resolver->forgetGlobalsWrittenBy($node);
+            }
+        }
+    }
+
+    private function replaceFunctionCall(Node\Expr\FuncCall $node)
     {
         if ($node->name instanceof Node\Name) {
             $name = $node->name->toString();
@@ -154,8 +168,8 @@ class FuncCallReducer extends AbstractReducer
             return null;
         }
         $closure = $this->resolver->getGlobalClosure($dim->value);
-        if ($closure === null) {
-            return null;
+        if ($closure === null || $this->resolver->getGlobalEffects()->writesGlobals($closure)) {
+            return null; // the write would vanish along with the call
         }
         if (count($closure->params) !== count($node->args)) {
             return null;
@@ -219,7 +233,7 @@ class FuncCallReducer extends AbstractReducer
         }
         $closure = new Node\Expr\Closure([
             'stmts' => array_merge($temporaries, $bindings, Utils::cloneAst($body)),
-        ]);
+        ], [AttrName::INLINED_BODY => true]);
         return $this->evalReducer->runEvalStmts([new Node\Stmt\Expression($closure)]);
     }
 
@@ -286,8 +300,8 @@ class FuncCallReducer extends AbstractReducer
     private function tryInlineUserFunction(string $name, Node\Expr\FuncCall $node): ?Node
     {
         $func = $this->resolver->getUserFunction($name);
-        if ($func === null) {
-            return null;
+        if ($func === null || $this->resolver->getGlobalEffects()->writesGlobals($func)) {
+            return null; // a write to a global would vanish along with the call
         }
         foreach ($node->args as $arg) {
             if ($arg->unpack || $arg->byRef) {
@@ -366,11 +380,16 @@ class FuncCallReducer extends AbstractReducer
                     $this->inlineCache = [];
                     $this->inlineCacheVersion = $version;
                 }
-                if (array_key_exists($cacheKey, $this->inlineCache)) {
-                    $cached = $this->inlineCache[$cacheKey];
-                    return $cached === null ? null : Utils::scalarToNode($cached);
+                $bodyId = $this->resolver->getDeclaredBodyId();
+                $bodyCacheKey = $bodyId === null ? null : $bodyId . '@' . $cacheKey;
+                foreach ([$cacheKey, $bodyCacheKey] as $key) {
+                    if ($key !== null && array_key_exists($key, $this->inlineCache)) {
+                        $cached = $this->inlineCache[$key];
+                        return $cached === null ? null : Utils::scalarToNode($cached);
+                    }
                 }
             }
+            $globalReads = $this->resolver->getGlobalReads();
             $stmts = $this->runBoundBody($argNodes, $func->stmts);
         } catch (\Throwable $e) {
             return null;
@@ -380,7 +399,11 @@ class FuncCallReducer extends AbstractReducer
             $value = $this->tryExecutePure($name, $argValues);
         }
         // Only record if no function was registered while reducing the body;
-        // otherwise a later attempt might legitimately do better.
+        // otherwise a later attempt might legitimately do better. A result that
+        // depends on a global only holds in the same function body.
+        if ($this->resolver->getGlobalReads() !== $globalReads) {
+            $cacheKey = $bodyCacheKey;
+        }
         if ($cacheKey !== null && $this->resolver->getUserFunctionVersion() === $this->inlineCacheVersion
             && ($cacheable || $value === null)) {
             $this->inlineCache[$cacheKey] = $value;

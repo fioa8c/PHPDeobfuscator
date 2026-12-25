@@ -8,6 +8,10 @@ class Scope
     private $superGlobals;
     private $parentScope;
     private $variables = array();
+    /** The function-like node whose body this is; null for the global scope. */
+    private ?\PhpParser\Node $function = null;
+    /** @var array<string, true> names bound to a global with `global $x` */
+    private array $globalNames = array();
 
     public function __construct($name, ?Scope $parent = null)
     {
@@ -19,6 +23,27 @@ class Scope
     public function getParent()
     {
         return $this->parentScope;
+    }
+
+    public function setFunction(\PhpParser\Node $function): void
+    {
+        $this->function = $function;
+    }
+
+    public function getFunction(): ?\PhpParser\Node
+    {
+        return $this->function;
+    }
+
+    public function bindGlobal(string $name): void
+    {
+        $this->globalNames[$name] = true;
+    }
+
+    /** Whether $name means the global variable in this scope. */
+    public function isGlobalName(string $name): bool
+    {
+        return $this->parentScope === null || isset($this->globalNames[$name]);
     }
 
     public function getSuperGlobals()

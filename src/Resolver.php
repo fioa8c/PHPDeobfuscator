@@ -27,6 +27,8 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     private const RUNS_CODE = 'eval()';
 
     private DecodingUses $decodingUses;
+    private GlobalEffects $globalEffects;
+    private int $globalReads = 0;
 
     private $scope = null;
     private $globalScope;
@@ -56,6 +58,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         // between calls to eval so can't reset on each traversal.
         // Maybe make an option to share certain things in eval
         $this->decodingUses = new DecodingUses();
+        $this->globalEffects = new GlobalEffects();
         $this->scope = null;
         $this->newScope('global');
         $this->scope->setSuperGlobal('GLOBALS', new GlobalVarArray($this));
@@ -79,9 +82,11 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             // true => mark every variable mutable; an array => only those names.
             $this->setCurrentVarsMutable($mutableContext === true ? null : $mutableContext);
         }
+        $this->globalEffects->enterNode($node);
         $this->updateNameScope($node, true);
         if ($this->changesScope($node)) {
             $this->newScope($this->nameForScope($node));
+            $this->scope->setFunction($node);
             // Inherit variables from the use clause
             if ($node instanceof Expr\Closure) {
                 foreach ($node->uses as $use) {
@@ -237,16 +242,125 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             $this->onUnset($node);
         }
         if ($node instanceof Stmt\Global_) {
-            foreach ($node->vars as $var) {
-                $var = $this->resolveVariable($var);
-                $val = $var->getValue($this->getGlobalScope());
-                $this->assign($var, $val);
-            }
+            $this->onGlobal($node);
         }
         if ($node instanceof Expr\FuncCall) {
             $this->onFuncCall($node);
         }
+        if ($this->isCall($node) && !($node instanceof Expr\FuncCall)) {
+            // FuncCallReducer does this for function calls it cannot replace.
+            $this->forgetGlobalsWrittenBy($node);
+        }
         return $retNode;
+    }
+
+    private function isCall(Node $node): bool
+    {
+        return $node instanceof Expr\FuncCall
+            || $node instanceof Expr\MethodCall
+            || $node instanceof Expr\NullsafeMethodCall
+            || $node instanceof Expr\StaticCall
+            || $node instanceof Expr\New_;
+    }
+
+    /**
+     * Bind names to globals. The function gets a copy of each value: its body is
+     * visited where it is declared, and must not change the globals there. A
+     * call does that, see forgetGlobalsWrittenBy().
+     */
+    private function onGlobal(Stmt\Global_ $node): void
+    {
+        if ($this->scope->getParent() === null) {
+            return; // no effect at the top level
+        }
+        $this->globalReads++;
+        foreach ($node->vars as $var) {
+            $var = $this->resolveVariable($var);
+            $val = null;
+            if ($var instanceof LiteralName) {
+                $this->scope->bindGlobal((string) $var->name);
+                if ($this->isGlobalStable((string) $var->name)) {
+                    $val = Utils::copyValue($var->getValue($this->getGlobalScope()));
+                }
+            }
+            $this->assign($var, $val !== null && $val->isMutable() ? null : $val);
+        }
+    }
+
+    /**
+     * Whether the value a global has now is the one the current code will see.
+     * It is at the top level and in a call being reduced there; in the body of
+     * a declared function, only if nothing changes the global later.
+     */
+    private function isGlobalStable(string $name): bool
+    {
+        $function = $this->declaredFunction();
+        if ($function === null) {
+            return true;
+        }
+        $body = $function->getAttribute(AttrName::GLOBAL_EFFECTS);
+        return $body !== null && $this->globalEffects->isStable($body, $name);
+    }
+
+    /**
+     * The declared function whose body is being visited, looking through calls
+     * being reduced; null at the top level.
+     */
+    private function declaredFunction(): ?Node
+    {
+        for ($scope = $this->scope; $scope->getParent() !== null; $scope = $scope->getParent()) {
+            if ($scope->getFunction()->getAttribute(AttrName::INLINED_BODY) !== true) {
+                return $scope->getFunction();
+            }
+        }
+        return null;
+    }
+
+    /** Identifies declaredFunction(): the globals its body trusts never change in it. */
+    public function getDeclaredBodyId(): ?int
+    {
+        $function = $this->declaredFunction();
+        $body = $function === null ? null : $function->getAttribute(AttrName::GLOBAL_EFFECTS);
+        return $body === null ? null : spl_object_id($body); // GlobalEffects keeps it alive
+    }
+
+    /** A call may run functions that write globals: their old values are gone. */
+    public function forgetGlobalsWrittenBy(Expr $call): void
+    {
+        $callee = null;
+        if ($call instanceof Expr\FuncCall && $call->name instanceof Expr) {
+            $nameRef = $this->resolveValue($call->name);
+            if ($nameRef instanceof ScalarValue && !$nameRef->isMutable()) {
+                $callee = (string) $nameRef->getValue();
+            }
+        }
+        $names = $this->globalEffects->writtenByCall($call, $callee);
+        if (!$names) {
+            return;
+        }
+        for ($scope = $this->scope; $scope !== null; $scope = $scope->getParent()) {
+            foreach ($names as $name) {
+                $val = $scope->isGlobalName($name) ? $scope->getVariable($name) : null;
+                if ($val !== null) {
+                    $val->setMutable(true);
+                }
+            }
+            $function = $scope->getFunction();
+            if ($function !== null && $function->getAttribute(AttrName::INLINED_BODY) !== true) {
+                return; // only declared here: whoever calls it is affected
+            }
+        }
+    }
+
+    public function getGlobalEffects(): GlobalEffects
+    {
+        return $this->globalEffects;
+    }
+
+    /** Grows with every `global $x` visited: tells whether a body read a global. */
+    public function getGlobalReads(): int
+    {
+        return $this->globalReads;
     }
 
     /**
@@ -328,6 +442,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     public function beforeTraverse(array $nodes)
     {
         $this->decodingUses->collect($nodes);
+        $first = $nodes[0] ?? null;
+        if (!($first instanceof Stmt\Expression && $first->expr->getAttribute(AttrName::INLINED_BODY))) {
+            $this->globalEffects->collect($nodes); // an inlined body is a copy of a known one
+        }
         return null;
     }
 
@@ -484,6 +602,14 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         if ($node instanceof Expr\Eval_ || $node instanceof Expr\Include_) {
             array_push($names, self::RUNS_CODE, ...DecodingUses::writtenByCode($node->expr));
             // Falls through: the operand may contain assignments.
+        }
+        if ($this->isCall($node)) {
+            foreach ($this->globalEffects->writtenByCall($node) as $name) {
+                if ($this->scope->isGlobalName($name)) {
+                    $names[] = $name;
+                }
+            }
+            // Falls through to the arguments.
         }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {
             $fn = strtolower($node->name->toString());
@@ -1009,8 +1135,8 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     {
         $didAssign = false;
         if ($val === null) {
-            // `global $x` and by-reference captures share the value object with
-            // another scope: the old value must stop being trusted there too.
+            // By-reference captures share the value with another scope: the old
+            // value must stop being trusted there too.
             $oldValue = $var->getValue($this->scope);
             if ($oldValue !== null) {
                 $oldValue->setMutable(true);

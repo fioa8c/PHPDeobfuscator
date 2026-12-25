@@ -53,9 +53,23 @@ class DeadCodeEliminator
 
     public function run(array $stmts): array
     {
-        $stmts = $this->processScope($stmts, []);
+        $stmts = $this->processScope($stmts, $this->importedGlobals($stmts));
         $stmts = $this->removeDeadFunctions($stmts);
         return $stmts;
+    }
+
+    /** Names that functions import with `global $x`: they read the top-level variable. */
+    private function importedGlobals(array $stmts): array
+    {
+        $names = [];
+        foreach ((new \PhpParser\NodeFinder())->findInstanceOf($stmts, Stmt\Global_::class) as $global) {
+            foreach ($global->vars as $var) {
+                if ($var instanceof Expr\Variable && is_string($var->name)) {
+                    $names[] = $var->name;
+                }
+            }
+        }
+        return $names;
     }
 
     /**
