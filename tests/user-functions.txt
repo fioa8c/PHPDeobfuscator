@@ -106,3 +106,56 @@ function outer($s)
     return inner($s) . "!";
 }
 echo outer("ab");
+INPUT
+function pick($a, $b) { return $b; }
+$a = $_GET["z"];
+echo pick("one", $a);
+OUTPUT
+function pick($a, $b)
+{
+    return $b;
+}
+$a = $_GET["z"];
+echo pick("one", $a);
+INPUT
+$g = function ($a, $b) { return $b; };
+$a = $_GET["z"];
+echo $GLOBALS["g"]("one", $a);
+OUTPUT
+$g = function ($a, $b) {
+    return $b;
+};
+$a = $_GET["z"];
+echo $GLOBALS["g"]("one", $a);
+INPUT
+function pick($a, $b) { return $b; }
+$a = $_GET["z"];
+echo pick("one", "x{$a}");
+OUTPUT
+function pick($a, $b)
+{
+    return $b;
+}
+$a = $_GET["z"];
+echo pick("one", "x{$a}");
+INPUT
+function first($a, $b) { return $a . "!"; }
+$a = $_GET["z"];
+echo first("one", $a);
+OUTPUT
+function first($a, $b)
+{
+    return $a . "!";
+}
+$a = $_GET["z"];
+echo "one!";
+INPUT
+$g = function ($a, $b) { return $a . "!"; };
+$a = $_GET["z"];
+echo $GLOBALS["g"]("one", $a);
+OUTPUT
+$g = function ($a, $b) {
+    return $a . "!";
+};
+$a = $_GET["z"];
+echo "one!";
