@@ -8,32 +8,60 @@ use PhpParser\Node\Stmt;
 
 use PHPDeobfuscator\Deobfuscator;
 use PHPDeobfuscator\EvalBlock;
+use PHPDeobfuscator\Exceptions\BadValueException;
+use PHPDeobfuscator\Resolver;
 use PHPDeobfuscator\Utils;
 
 class EvalReducer extends AbstractReducer
 {
     private $deobfuscator;
+    private Resolver $resolver;
     private $outputAsEvalStr;
     private int $depth = 0;
     private const MAX_DEPTH = 8;
 
-    public function __construct(Deobfuscator $deobfuscator, $outputAsEvalStr = false)
+    public function __construct(Deobfuscator $deobfuscator, Resolver $resolver, $outputAsEvalStr = false)
     {
         $this->deobfuscator = $deobfuscator;
+        $this->resolver = $resolver;
         $this->outputAsEvalStr = $outputAsEvalStr;
     }
 
     public function reduceEval(Expr\Eval_ $node)
     {
-        $expr = Utils::getValue($node->expr);
-        if (!is_string($expr)) {
-            return null;
+        $code = $this->knownValue($node->expr);
+        $result = is_string($code) ? $this->tryRunEval($code) : null;
+        if ($result === null) {
+            // Code that stays unseen may have written any variable in scope.
+            $this->resolver->forgetVariables($node->expr);
         }
-        $newExpr = $this->tryRunEval($expr);
-        return $newExpr;
+        return $result;
     }
 
     public function reduceInclude(Expr\Include_ $node)
+    {
+        $file = $this->knownValue($node->expr);
+        $result = is_string($file) ? $this->tryRunInclude($node) : null;
+        if ($result === null) {
+            if (is_string($file) && strpos($file, '://') === false) {
+                $this->resolver->forgetPlaceholders();
+            } else {
+                $this->resolver->forgetVariables($node->expr);
+            }
+        }
+        return $result;
+    }
+
+    private function knownValue(Expr $expr)
+    {
+        try {
+            return Utils::getValue($expr);
+        } catch (BadValueException $e) {
+            return null;
+        }
+    }
+
+    private function tryRunInclude(Expr\Include_ $node)
     {
         // TODO $node->type
         // TODO should this replace the include with an eval or should it just export the symbols?

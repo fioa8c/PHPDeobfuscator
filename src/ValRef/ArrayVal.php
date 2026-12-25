@@ -120,6 +120,11 @@ class ArrayVal extends AbstractValRef
         return $result;
     }
 
+    public function isEmpty(): bool
+    {
+        return !$this->backingArray();
+    }
+
     public function arrayUnset($dim)
     {
         unset($this->backingArray()[$dim]);

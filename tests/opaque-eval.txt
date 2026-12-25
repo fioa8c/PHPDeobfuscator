@@ -1,0 +1,222 @@
+INPUT
+$x = "old";
+eval($q);
+echo $x;
+OUTPUT
+$x = "old";
+eval($q);
+echo $x;
+INPUT
+$x = "old";
+include $q;
+echo $x;
+OUTPUT
+$x = "old";
+include $q;
+echo $x;
+INPUT
+$x = "old";
+eval('$y = 1; $x = "new";');
+echo $x;
+OUTPUT
+$x = "old";
+eval /* PHPDeobfuscator eval output */ {
+    $y = 1;
+    $x = "new";
+};
+echo "new";
+INPUT
+$x = "old";
+eval($q);
+$x = "new";
+echo $x;
+OUTPUT
+$x = "old";
+eval($q);
+$x = "new";
+echo "new";
+INPUT
+$x = "old";
+if ($c) {
+    eval($q);
+}
+echo $x;
+OUTPUT
+$x = "old";
+if ($c) {
+    eval($q);
+}
+echo $x;
+INPUT
+$x = "old";
+while ($c) {
+    echo $x;
+    eval($q);
+}
+OUTPUT
+$x = "old";
+while ($c) {
+    echo $x;
+    eval($q);
+}
+INPUT
+$x = "old";
+eval('eval($q); $y = 1;');
+echo $x;
+OUTPUT
+$x = "old";
+eval /* PHPDeobfuscator eval output */ {
+    eval($q);
+    $y = 1;
+};
+echo $x;
+INPUT
+$x = "old";
+function f($q)
+{
+    global $x;
+    $l = "local";
+    eval($q);
+    echo $x, $l;
+}
+OUTPUT
+$x = "old";
+function f($q)
+{
+    global $x;
+    $l = "local";
+    eval($q);
+    echo $x, $l;
+}
+INPUT
+$t = "strev";
+$f = "strrev";
+$b = "ZWNobyAxOw==";
+eval($q);
+echo $t[0] . $t[1];
+$f($z);
+eval(base64_decode($b));
+OUTPUT
+$t = "strev";
+$f = "strrev";
+$b = "ZWNobyAxOw==";
+eval($q);
+echo "st";
+strrev($z);
+eval /* PHPDeobfuscator eval output */ {
+    echo 1;
+};
+INPUT
+$f = "strrev";
+eval('$f = ' . $q . ';');
+$f($z);
+OUTPUT
+$f = "strrev";
+eval('$f = ' . $q . ';');
+$f($z);
+INPUT
+$t = "";
+eval($q);
+echo base64_decode($t);
+OUTPUT
+$t = "";
+eval($q);
+echo base64_decode($t);
+INPUT
+define("K", "tbl");
+$GLOBALS["tbl"] = array("strrev", "trim");
+eval($q);
+$GLOBALS[K][1]($z);
+OUTPUT
+define("K", "tbl");
+$GLOBALS["tbl"] = array("strrev", "trim");
+eval($q);
+trim($z);
+INPUT
+$a = "ht";
+$b = "tp:";
+$n = "31";
+$x = "old";
+eval($q);
+fopen($a . $b . "//" . bindec(hexdec($n)), "r");
+echo "x: " . $x;
+$c = "ht";
+$d = "tp:";
+eval($q);
+fopen("{$c}{$d}//0", "r");
+OUTPUT
+$a = "ht";
+$b = "tp:";
+$n = "31";
+$x = "old";
+eval($q);
+fopen("http://0", "r");
+echo "x: " . $x;
+$c = "ht";
+$d = "tp:";
+eval($q);
+fopen("http://0", "r");
+INPUT
+$dir = "inc/";
+$conf = "";
+include "blocker.php";
+header("Location: " . $dir);
+echo $conf;
+OUTPUT
+$dir = "inc/";
+$conf = "";
+include "blocker.php";
+header("Location: inc/");
+echo $conf;
+INPUT
+$url = "http://a/";
+if ($c) {
+    require "blocker.php";
+}
+header("Location: " . $url);
+OUTPUT
+$url = "http://a/";
+if ($c) {
+    require "blocker.php";
+}
+header("Location: http://a/");
+INPUT
+$x = "old";
+function f($q)
+{
+    eval($q);
+}
+echo $x;
+OUTPUT
+$x = "old";
+function f($q)
+{
+    eval($q);
+}
+echo "old";
+INPUT
+$f = "strrev";
+$g = "strrev";
+eval('eval($f($p)); $g .= ' . $q . ';');
+$f($z);
+$g($z);
+OUTPUT
+$f = "strrev";
+$g = "strrev";
+eval('eval($f($p)); $g .= ' . $q . ';');
+strrev($z);
+$g($z);
+INPUT
+$x = "echo 'a';";
+if ($c) {
+    eval($x);
+}
+echo $x;
+OUTPUT
+$x = "echo 'a';";
+if ($c) {
+    eval /* PHPDeobfuscator eval output */ {
+        echo "a";
+    };
+}
+echo "echo 'a';";

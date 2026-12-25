@@ -19,6 +19,14 @@ use PHPDeobfuscator\VarRef\UnknownVarRef;
 
 class Resolver extends \PhpParser\NodeVisitorAbstract
 {
+    /**
+     * Stands among mutated names for an eval or include (it is no variable
+     * name). It matters at the start of a loop, whose body is visited once:
+     * an eval late in it also changes what the next iteration sees.
+     */
+    private const RUNS_CODE = 'eval()';
+
+    private DecodingUses $decodingUses;
 
     private $scope = null;
     private $globalScope;
@@ -47,6 +55,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         // TODO This was in beforeTraverse but we want to share globals
         // between calls to eval so can't reset on each traversal.
         // Maybe make an option to share certain things in eval
+        $this->decodingUses = new DecodingUses();
         $this->scope = null;
         $this->newScope('global');
         $this->scope->setSuperGlobal('GLOBALS', new GlobalVarArray($this));
@@ -260,6 +269,66 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                 $var->setMutable(true);
             }
         }
+        if ($names !== null && in_array(self::RUNS_CODE, $names, true)) {
+            $this->forgetUnlessDecoding();
+        }
+    }
+
+    /**
+     * Unknown code runs here (an eval or include whose code is not known), and
+     * may write any variable in scope. Globals are left alone inside a function,
+     * except those it imports: being visited does not mean that it was called.
+     *
+     * This deliberately stops short of forgetting everything. Malware runs
+     * `eval($_POST['c'])` and then keeps decoding itself with the same table, so
+     * a non-empty value used for decoding is kept - unless the visible part of the code writes to it.
+     */
+    public function forgetVariables(Expr $code): void
+    {
+        $this->setCurrentVarsMutable(DecodingUses::writtenByCode($code));
+        $this->forgetUnlessDecoding();
+    }
+
+    /** A file that is known but not at hand was included: it may fill in placeholders. */
+    public function forgetPlaceholders(): void
+    {
+        foreach ($this->scope->getVariables() as $var) {
+            if ($this->isEmptyValue($var)) {
+                $var->setMutable(true);
+            }
+        }
+    }
+
+    private function forgetUnlessDecoding(): void
+    {
+        $this->forgetPlaceholders();
+        $isGlobal = $this->scope === $this->getGlobalScope();
+        foreach ($this->scope->getVariables() as $name => $var) {
+            if (!$this->decodingUses->contains((string)$name, $isGlobal)) {
+                $var->setMutable(true);
+            }
+        }
+    }
+
+    /** Null, '', 0, false and [] are placeholders, there for something to fill in. */
+    private function isEmptyValue(ValRef $val): bool
+    {
+        try {
+            if ($val instanceof ByReference) {
+                $val = $val->getTarget();
+            }
+            return $val instanceof ArrayVal ? $val->isEmpty()
+                : $val instanceof ScalarValue && !$val->getValue();
+        } catch (Exceptions\BadValueException $e) {
+            return true;
+        }
+    }
+
+    /** Runs for the file, and again for every eval body and inlined function. */
+    public function beforeTraverse(array $nodes)
+    {
+        $this->decodingUses->collect($nodes);
+        return null;
     }
 
     /**
@@ -281,7 +350,9 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         if (!$this->collectMutations($node, $names)) {
             return null;
         }
-        return array_values(array_unique($names));
+        // EvalReducer deals with an eval or include when it visits it, which is
+        // enough here: only the start of a loop must look ahead for one.
+        return array_values(array_diff(array_unique($names), array(self::RUNS_CODE)));
     }
 
     private function loopMutatedNames(Node $loop): ?array
@@ -409,6 +480,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                 $names[] = $staticVar->var->name;
             }
             return true;
+        }
+        if ($node instanceof Expr\Eval_ || $node instanceof Expr\Include_) {
+            array_push($names, self::RUNS_CODE, ...DecodingUses::writtenByCode($node->expr));
+            // Falls through: the operand may contain assignments.
         }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {
             $fn = strtolower($node->name->toString());
