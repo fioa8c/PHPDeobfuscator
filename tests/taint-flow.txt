@@ -172,3 +172,23 @@ sources:
   in-function:c  line 13  $_SERVER['HTTP_X']
 sinks:
   auto-exec  code_exec  line 15  eval (tainted by $_SERVER)
+INPUT
+$a = $_GET["x"];
+$b = $_POST["y"];
+$a = $a . $b;
+$b = $b . $a;
+$a = $a . $b;
+eval($a);
+OUTPUT
+$a = $_GET["x"];
+$b = $_POST["y"];
+$a .= $b;
+$b .= $a;
+$a .= $b;
+eval($a);
+ANALYSIS
+sources:
+  auto-exec  line 3  $_GET['x']
+  auto-exec  line 4  $_POST['y']
+sinks:
+  auto-exec  code_exec  line 8  eval (tainted by $_POST, $_GET)

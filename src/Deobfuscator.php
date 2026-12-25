@@ -64,7 +64,7 @@ class Deobfuscator
 
         $this->fileSystem = new Filesystem(new InMemoryFilesystemAdapter());
 
-        $evalReducer = new Reducer\EvalReducer($this);
+        $evalReducer = new Reducer\EvalReducer($this, $resolver);
 
         $funcCallReducer = new Reducer\FuncCallReducer($resolver, $evalReducer);
         $funcCallReducer->addReducer(new Reducer\FuncCallReducer\FunctionSandbox());

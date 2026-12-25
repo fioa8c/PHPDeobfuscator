@@ -64,6 +64,10 @@ class ControlFlowVisitor extends \PhpParser\NodeVisitorAbstract
     private $scope;
     private $scopeStack = array();
     private $nestedTypes = array();
+    /** The nested nodes being traversed, outermost first. */
+    private $ancestors = array();
+    /** Compile-time declarations, in source order: array(node, enclosing namespace or null). */
+    private $hoisted = array();
 
     public function __construct()
     {
@@ -103,6 +107,8 @@ class ControlFlowVisitor extends \PhpParser\NodeVisitorAbstract
     {
         $this->scope = new LabelScope(new CodeBlock('<main>'));
         $this->scopeStack = array();
+        $this->ancestors = array();
+        $this->hoisted = array();
         $nodes[] = new Stmt\Return_(null, array(
             'comments' => array(new \PhpParser\Comment('// [PHPDeobfuscator] Implied script end')),
             'impliedReturn' => true
@@ -146,6 +152,7 @@ class ControlFlowVisitor extends \PhpParser\NodeVisitorAbstract
                 || $node instanceof Stmt\Catch_
                 || $node instanceof Stmt\Finally_;
         if (!$ignore) {
+            $this->recordHoisted($node);
             $this->scope->currentBlock->append($node);
         }
 
@@ -196,6 +203,7 @@ class ControlFlowVisitor extends \PhpParser\NodeVisitorAbstract
         }
         $node->setAttribute('stmtAttr', $stmtAttr);
         $node->setAttribute('isNested', true);
+        $this->ancestors[] = $node;
         return new WrappedNode($node, array_merge(array($stmtAttr), $subNodes));
     }
 
@@ -230,8 +238,62 @@ class ControlFlowVisitor extends \PhpParser\NodeVisitorAbstract
         }
         if ($node->getAttribute('isNested') === true) {
             $this->scope->popStack();
+            array_pop($this->ancestors);
         }
         return $node;
+    }
+
+    /**
+     * PHP acts on these at compile time when they stand at the top level of a
+     * file or namespace, so they take effect even where control never arrives:
+     * `f(); exit; function f() {...}` runs f(). Declarations nested in a
+     * function or a branch are ordinary statements and may be dropped as dead.
+     */
+    private function recordHoisted(Node $node)
+    {
+        $parent = $this->ancestors ? $this->ancestors[count($this->ancestors) - 1] : null;
+        if ($parent !== null && !($parent instanceof Stmt\Namespace_)) {
+            return;
+        }
+        if ($node instanceof Stmt\Function_
+            || $node instanceof Stmt\ClassLike
+            || $node instanceof Stmt\Namespace_
+            || $node instanceof Stmt\Use_
+            || $node instanceof Stmt\GroupUse
+            || $node instanceof Stmt\HaltCompiler
+        ) {
+            $node->setAttribute(CodeBlock::EMITTED, false);
+            $this->hoisted[] = array($node, $parent);
+        }
+    }
+
+    /**
+     * Put back the declarations that no reachable block emitted, at the end of
+     * the file or namespace they belong to. Dropping them would hide code that
+     * runs, e.g. a payload declared after `exit`.
+     */
+    private function restoreHoisted(array $nodes)
+    {
+        foreach ($this->hoisted as list($node, $namespace)) {
+            if ($node->getAttribute(CodeBlock::EMITTED) !== false) {
+                continue;
+            }
+            $node = CodeBlock::processNode($node);
+            if ($namespace === null) {
+                $nodes = $this->appendDeclaration($nodes, $node);
+            } else {
+                $namespace->stmts = $this->appendDeclaration($namespace->stmts, $node);
+            }
+        }
+        return $nodes;
+    }
+
+    private function appendDeclaration(array $nodes, Node $node)
+    {
+        // Everything after __halt_compiler() is data, so it has to stay last.
+        $last = $nodes ? $nodes[count($nodes) - 1] : null;
+        array_splice($nodes, $last instanceof Stmt\HaltCompiler ? -1 : count($nodes), 0, array($node));
+        return $nodes;
     }
 
     private function rebuildAndTrim()
@@ -245,7 +307,7 @@ class ControlFlowVisitor extends \PhpParser\NodeVisitorAbstract
 
     public function afterTraverse(array $nodes)
     {
-        return $this->rebuildAndTrim();
+        return $this->restoreHoisted($this->rebuildAndTrim());
     }
 
 }
@@ -309,6 +371,9 @@ class WrappedNode implements Node
 
 class CodeBlock
 {
+    /** Attribute of a hoisted declaration: false until a block emits it. */
+    const EMITTED = 'hoistedEmitted';
+
     public $name;
     /** True for the root block of a nested statement list (see LabelScope::makeNested). */
     public $nestedRoot = false;
@@ -357,7 +422,7 @@ class CodeBlock
                 $this->nodes = array_merge($this->nodes, $this->unreachableNodes);
             }
         }
-        $nodes = array_merge(array_filter(array_map(array($this, 'processNode'), $this->nodes),
+        $nodes = array_merge(array_filter(array_map(array(self::class, 'processNode'), $this->nodes),
             function($node) use ($removeLabel, $removeGotoExit) {
                 if ($node instanceof Stmt\Label) {
                     // If no enters to label or label is $removeLabel, remove.
@@ -371,8 +436,11 @@ class CodeBlock
         return $nodes;
     }
 
-    private function processNode(Node $node)
+    public static function processNode(Node $node)
     {
+        if ($node->getAttribute(self::EMITTED) === false) {
+            $node->setAttribute(self::EMITTED, true);
+        }
         $subBlock = $node->getAttribute('buildLater');
         if ($subBlock !== null) {
             $stmtAttr = $node->getAttribute('stmtAttr');
@@ -380,9 +448,9 @@ class CodeBlock
             $subNodes = $node->getAttribute('subNodes');
             foreach ($subNodes as $name) {
                 if (is_array($node->$name)) {
-                    $node->$name = array_map(array($this, 'processNode'), $node->$name);
+                    $node->$name = array_map(array(self::class, 'processNode'), $node->$name);
                 } elseif (!is_null($node->$name)) {
-                    $node->$name = $this->processNode($node->$name);
+                    $node->$name = self::processNode($node->$name);
                 }
             }
         }

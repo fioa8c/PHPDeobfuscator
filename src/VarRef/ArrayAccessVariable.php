@@ -2,8 +2,11 @@
 
 namespace PHPDeobfuscator\VarRef;
 
+use PHPDeobfuscator\Exceptions\BadValueException;
 use PHPDeobfuscator\Scope;
 use PHPDeobfuscator\ValRef;
+use PHPDeobfuscator\ValRef\ByReference;
+use PHPDeobfuscator\ValRef\UnknownValRef;
 use PHPDeobfuscator\VarRef;
 
 class ArrayAccessVariable implements VarRef
@@ -29,17 +32,27 @@ class ArrayAccessVariable implements VarRef
     public function assignValue(Scope $scope, ValRef $valRef)
     {
         $arrVal = $this->arr->getValue($scope);
-        if ($arrVal !== null) {
-            try {
-                $arrVal->arrayAssign($this->dim, $valRef);
-                return true;
-            } catch (\PHPDeobfuscator\Exceptions\BadValueException | \TypeError $e) {
-                // Can't model the write (e.g. string offset with a string key):
-                // from here on the whole container is unknown.
-                return $this->arr->assignValue($scope, \PHPDeobfuscator\ValRef\UnknownValRef::$INSTANCE);
-            }
+        if ($arrVal === null || $this->arr->getValue($scope) !== $arrVal) {
+            // Either there is no container yet (`$a["x"]["y"] = 1` creates
+            // $a["x"]), or it was built for this read and is not stored in the
+            // variable. A write would be lost: the container is now unknown.
+            return !($this->arr instanceof LiteralName)
+                && $this->arr->assignValue($scope, UnknownValRef::$INSTANCE);
         }
-        return false;
+        try {
+            $arrVal->arrayAssign($this->dim, $valRef);
+            return true;
+        } catch (BadValueException | \TypeError $e) {
+            // Can't model the write (e.g. string offset with a string key):
+            // from here on the whole container is unknown, for every variable
+            // that shares it (`global $t`).
+            $arrVal->setMutable(true);
+            if ($arrVal instanceof ByReference) {
+                // Keep the reference itself: only what it points to changed.
+                return true;
+            }
+            return $this->arr->assignValue($scope, UnknownValRef::$INSTANCE);
+        }
     }
 
     public function unsetVar(Scope $scope)

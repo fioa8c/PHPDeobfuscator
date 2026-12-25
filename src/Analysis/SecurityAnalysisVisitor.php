@@ -16,8 +16,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private array $frameStack = [];
 
     /**
-     * Parallel to the scope stack: variable-name => taint label, one map per
-     * scope (index 0 is the file/global scope). A best-effort forward taint
+     * Parallel to the scope stack: variable-name => set of taint labels (label
+     * => true), one map per scope (index 0 is the file/global scope). Sets, not
+     * joined strings: `$a .= $b; $b .= $a;` would double a string every line. A best-effort forward taint
      * pass that lets `$x = $_POST['c']; eval($x);` be reported as tainted even
      * though the source is one assignment removed from the sink.
      */
@@ -214,14 +215,11 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             $this->collectTaint($node->expr, $labels);
             if ($node instanceof Expr\AssignOp) {
                 // `$x .= f($_GET)` keeps whatever $x already carried.
-                $map = $this->currentTaint();
-                if (isset($map[$node->var->name])) {
-                    $labels[$map[$node->var->name]] = true;
-                }
+                $labels += $this->currentTaint()[$node->var->name] ?? [];
             }
             $map =& $this->currentTaint();
             if ($labels) {
-                $map[$node->var->name] = implode(', ', array_keys($labels));
+                $map[$node->var->name] = $labels;
             } else {
                 unset($map[$node->var->name]);
             }
@@ -248,10 +246,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 $found[$superglobals[$node->name]] = true;
                 return;
             }
-            $map = $this->currentTaint();
-            if (isset($map[$node->name])) {
-                $found[$map[$node->name]] = true;
-            }
+            $found += $this->currentTaint()[$node->name] ?? [];
             return;
         }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {

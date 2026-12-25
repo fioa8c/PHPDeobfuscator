@@ -57,8 +57,15 @@ class ResolveValueVisitor extends \PhpParser\NodeVisitorAbstract
         } elseif ($expr instanceof Expr\Array_) {
             $valArray = array();
             foreach ($expr->items as $item) {
+                if ($item === null) {
+                    // Only a destructuring pattern can have a hole: `[, $b] = ...`
+                    throw new Exceptions\UnknownValueException("Not an array literal");
+                }
                 try {
                     $valRef = Utils::getValueRef($item->value);
+                    if (!$item->byRef && !($item->value instanceof Scalar)) {
+                        $valRef = Utils::copyValue($valRef) ?? UnknownValRef::$INSTANCE;
+                    }
                 } catch (Exceptions\UnknownValueException $e) {
                     // Allow for partially known arrays (don't bomb out if
                     // there's an unknown, instead just mark as unknown)
@@ -67,7 +74,7 @@ class ResolveValueVisitor extends \PhpParser\NodeVisitorAbstract
                 if ($item->key === null) {
                     $valArray[] = $valRef;
                 } else {
-                    $valArray[Utils::getValue($item->key)] = $valRef;
+                    $valArray[Utils::arrayKey(Utils::getValue($item->key))] = $valRef;
                 }
             }
             $value = new ArrayVal($valArray);

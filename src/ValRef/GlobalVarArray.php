@@ -20,6 +20,12 @@ class GlobalVarArray extends ArrayVal
         return $this->resolver->getGlobalScope()->getVariables();
     }
 
+    /** Not a copy: before PHP 8.1, `$g = $GLOBALS` still reached the globals. */
+    public function copy(): ArrayVal
+    {
+        return $this;
+    }
+
     public function arrayFetch($dim)
     {
         $this->checkMutable();

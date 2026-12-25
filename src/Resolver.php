@@ -5,19 +5,28 @@ namespace PHPDeobfuscator;
 use PhpParser\Node;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Expr;
+use PhpParser\NodeFinder;
 
+use PHPDeobfuscator\ValRef\ArrayVal;
 use PHPDeobfuscator\ValRef\ByReference;
 use PHPDeobfuscator\ValRef\GlobalVarArray;
 use PHPDeobfuscator\ValRef\ScalarValue;
+use PHPDeobfuscator\ValRef\UnknownValRef;
 use PHPDeobfuscator\VarRef\ArrayAccessVariable;
-use PHPDeobfuscator\VarRef\ListVarRef;
 use PHPDeobfuscator\VarRef\LiteralName;
-use PHPDeobfuscator\VarRef\FutureVarRef;
 use PHPDeobfuscator\VarRef\PropertyAccessVariable;
 use PHPDeobfuscator\VarRef\UnknownVarRef;
 
 class Resolver extends \PhpParser\NodeVisitorAbstract
 {
+    /**
+     * Stands among mutated names for an eval or include (it is no variable
+     * name). It matters at the start of a loop, whose body is visited once:
+     * an eval late in it also changes what the next iteration sees.
+     */
+    private const RUNS_CODE = 'eval()';
+
+    private DecodingUses $decodingUses;
 
     private $scope = null;
     private $globalScope;
@@ -46,6 +55,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         // TODO This was in beforeTraverse but we want to share globals
         // between calls to eval so can't reset on each traversal.
         // Maybe make an option to share certain things in eval
+        $this->decodingUses = new DecodingUses();
         $this->scope = null;
         $this->newScope('global');
         $this->scope->setSuperGlobal('GLOBALS', new GlobalVarArray($this));
@@ -80,7 +90,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                     if ($use->byRef) {
                         $val = new ByReference($var, $parentScope);
                     } else {
-                        $val = $var->getValue($parentScope);
+                        $val = Utils::copyValue($var->getValue($parentScope));
                     }
                     // Only assign if variable is known
                     if ($val !== null) {
@@ -95,6 +105,12 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             $binOp = new $op($node->var, $node->expr);
             $binOp->setAttribute(AttrName::SELF_ASSIGN, true);
             return new Expr\Assign($node->var, $binOp);
+        }
+
+        $pattern = $node instanceof Expr\Assign ? $node->var
+            : ($node instanceof Stmt\Foreach_ ? $node->valueVar : null);
+        if ($pattern instanceof Expr\List_ || $pattern instanceof Expr\Array_) {
+            $this->enterDestructuring($pattern);
         }
 
         if ($node instanceof Stmt\For_) {
@@ -206,6 +222,17 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         if ($node instanceof Expr\AssignRef) {
             $this->onAssignRef($node);
         }
+        if (($node instanceof Expr\PreInc || $node instanceof Expr\PreDec
+                || $node instanceof Expr\PostInc || $node instanceof Expr\PostDec)
+            && $this->resolveValue($node->var) === null) {
+            // UnaryReducer tracks known operands; `$a[1]++` also creates $a[1].
+            // `$$unknown++` is left alone: forgetting every variable over a
+            // counter costs far more than the write it could reveal.
+            $varRef = $this->resolveVariable($node->var);
+            if ($varRef !== UnknownVarRef::$ANY) {
+                $this->assign($varRef, null);
+            }
+        }
         if ($node instanceof Stmt\Unset_) {
             $this->onUnset($node);
         }
@@ -242,6 +269,66 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                 $var->setMutable(true);
             }
         }
+        if ($names !== null && in_array(self::RUNS_CODE, $names, true)) {
+            $this->forgetUnlessDecoding();
+        }
+    }
+
+    /**
+     * Unknown code runs here (an eval or include whose code is not known), and
+     * may write any variable in scope. Globals are left alone inside a function,
+     * except those it imports: being visited does not mean that it was called.
+     *
+     * This deliberately stops short of forgetting everything. Malware runs
+     * `eval($_POST['c'])` and then keeps decoding itself with the same table, so
+     * a non-empty value used for decoding is kept - unless the visible part of the code writes to it.
+     */
+    public function forgetVariables(Expr $code): void
+    {
+        $this->setCurrentVarsMutable(DecodingUses::writtenByCode($code));
+        $this->forgetUnlessDecoding();
+    }
+
+    /** A file that is known but not at hand was included: it may fill in placeholders. */
+    public function forgetPlaceholders(): void
+    {
+        foreach ($this->scope->getVariables() as $var) {
+            if ($this->isEmptyValue($var)) {
+                $var->setMutable(true);
+            }
+        }
+    }
+
+    private function forgetUnlessDecoding(): void
+    {
+        $this->forgetPlaceholders();
+        $isGlobal = $this->scope === $this->getGlobalScope();
+        foreach ($this->scope->getVariables() as $name => $var) {
+            if (!$this->decodingUses->contains((string)$name, $isGlobal)) {
+                $var->setMutable(true);
+            }
+        }
+    }
+
+    /** Null, '', 0, false and [] are placeholders, there for something to fill in. */
+    private function isEmptyValue(ValRef $val): bool
+    {
+        try {
+            if ($val instanceof ByReference) {
+                $val = $val->getTarget();
+            }
+            return $val instanceof ArrayVal ? $val->isEmpty()
+                : $val instanceof ScalarValue && !$val->getValue();
+        } catch (Exceptions\BadValueException $e) {
+            return true;
+        }
+    }
+
+    /** Runs for the file, and again for every eval body and inlined function. */
+    public function beforeTraverse(array $nodes)
+    {
+        $this->decodingUses->collect($nodes);
+        return null;
     }
 
     /**
@@ -263,7 +350,9 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         if (!$this->collectMutations($node, $names)) {
             return null;
         }
-        return array_values(array_unique($names));
+        // EvalReducer deals with an eval or include when it visits it, which is
+        // enough here: only the start of a loop must look ahead for one.
+        return array_values(array_diff(array_unique($names), array(self::RUNS_CODE)));
     }
 
     private function loopMutatedNames(Node $loop): ?array
@@ -392,6 +481,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             }
             return true;
         }
+        if ($node instanceof Expr\Eval_ || $node instanceof Expr\Include_) {
+            array_push($names, self::RUNS_CODE, ...DecodingUses::writtenByCode($node->expr));
+            // Falls through: the operand may contain assignments.
+        }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {
             $fn = strtolower($node->name->toString());
             // These create arbitrary locals from runtime data we cannot see.
@@ -448,7 +541,12 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         }
         if ($target instanceof Expr\List_ || $target instanceof Expr\Array_) {
             foreach ($target->items as $item) {
-                if ($item !== null && !$this->collectAssignTarget($item->value, $names)) {
+                if ($item === null) {
+                    continue;
+                }
+                // A by-reference target aliases an element of the source, so
+                // later writes to it change a variable this cannot name.
+                if ($item->byRef || !$this->collectAssignTarget($item->value, $names)) {
                     return false;
                 }
             }
@@ -554,7 +652,14 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         // folds to an int rather than garbage.
         $bare = ltrim($name, '\\');
         if (defined($bare) && !$this->isHostConstant($bare)) {
-            $value = constant($bare);
+            // Reading a deprecated constant (MHASH_* since PHP 8.5) raises a
+            // diagnostic; the value is still right and the noise is ours to drop.
+            set_error_handler(static function () { return true; }, E_DEPRECATED);
+            try {
+                $value = constant($bare);
+            } finally {
+                restore_error_handler();
+            }
             if (is_scalar($value) || $value === null) {
                 return new ScalarValue($value);
             }
@@ -715,9 +820,176 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
 
     private function onAssign(Expr\Assign $expr)
     {
-        $varRef = $this->resolveVariable($expr->var);
         $valRef = $this->resolveValue($expr->expr);
-        $this->assign($varRef, $valRef);
+        if ($expr->var instanceof Expr\List_ || $expr->var instanceof Expr\Array_) {
+            $this->assignDestructured($expr->var, $valRef);
+            return;
+        }
+        $this->assign($this->resolveVariable($expr->var), Utils::copyValue($valRef));
+    }
+
+    /**
+     * Runs before the parts of a destructuring pattern are visited.
+     *
+     * PHP 7+ assigns targets left to right and PHP 5 right to left, and the
+     * sample may be written for either. So in `list($i, $a[$i]) = ...` it is not
+     * known which $i the second target sees. The visitors would resolve (and
+     * rewrite) `$a[$i]` with the old value: make $i uncertain first.
+     */
+    private function enterDestructuring(Expr $pattern)
+    {
+        $reads = array();
+        $writes = array();
+        foreach ($this->patternItems($pattern) as $position => $item) {
+            $reads[$position] = $this->namesReadByTarget($item);
+            if ($item->value instanceof Expr\List_ || $item->value instanceof Expr\Array_) {
+                continue; // its targets are items of their own
+            }
+            $names = array();
+            if ($this->collectAssignTarget($item->value, $names)) {
+                $writes[$position] = $names[0] ?? null;
+            } else {
+                $writes[$position] = false; // `$$x`: may write any variable
+            }
+        }
+        $writers = array_count_values(array_filter($writes, 'is_string'));
+        $unknownWriters = count(array_keys($writes, false, true));
+        $reread = array();
+        foreach ($reads as $position => $names) {
+            $write = $writes[$position] ?? null;
+            foreach ($names as $name) {
+                $others = ($writers[$name] ?? 0) - ($write === $name ? 1 : 0)
+                    + $unknownWriters - ($write === false ? 1 : 0);
+                if ($others > 0) {
+                    $reread[] = $name;
+                }
+            }
+        }
+        if ($reread) {
+            $this->setCurrentVarsMutable($reread);
+        }
+        $this->bindReferenceTargets($pattern);
+    }
+
+    /** Assign each target of a list()/[...] pattern; a null $source is unknown. */
+    private function assignDestructured(Expr $pattern, ?ValRef $source)
+    {
+        if ($this->bindReferenceTargets($pattern)) {
+            return;
+        }
+        // Read every element before writing any: a target may be the source.
+        $pending = array();
+        $this->matchPattern($pattern, $source, $pending);
+        $written = array();
+        $wroteAnything = false;
+        foreach ($pending as list($target, $val)) {
+            $varRef = $this->resolveVariable($target);
+            if ($varRef === UnknownVarRef::$ANY) {
+                $wroteAnything = true;
+            }
+            $this->collectAssignTarget($target, $written);
+            $this->assign($varRef, $val->isMutable() ? null : $val);
+        }
+        // Where targets overlap, the result depends on the assignment order,
+        // which differs between PHP 5 and 7 (see enterDestructuring).
+        if ($wroteAnything) {
+            $this->setCurrentVarsMutable();
+        } else {
+            $repeated = array_filter(array_count_values($written), function ($count) {
+                return $count > 1;
+            });
+            $this->setCurrentVarsMutable(array_map('strval', array_keys($repeated)));
+        }
+    }
+
+    /** Append a [target, value] pair to $pending for every leaf of a pattern. */
+    private function matchPattern(Expr $pattern, ?ValRef $source, array &$pending)
+    {
+        foreach ($pattern->items as $position => $item) {
+            if ($item === null) {
+                continue;
+            }
+            $val = null;
+            if ($source instanceof ArrayVal && !$source->isMutable()) {
+                try {
+                    $key = $item->key === null ? $position : Utils::arrayKey(Utils::getValue($item->key));
+                    $val = $source->arrayFetch($key);
+                } catch (Exceptions\BadValueException $e) {
+                    // Unknown key: the element is unknown.
+                }
+            }
+            $val = Utils::copyValue($val) ?? UnknownValRef::$INSTANCE;
+            if ($item->value instanceof Expr\List_ || $item->value instanceof Expr\Array_) {
+                $this->matchPattern($item->value, $val, $pending);
+            } else {
+                $pending[] = array($item->value, $val);
+            }
+        }
+    }
+
+    /**
+     * Handle a pattern with by-reference targets (`[&$x] = $a`); returns false
+     * if it has none. Which element $x aliases is not modelled: it becomes a
+     * reference to an unknown variable, so reading it never yields a value and
+     * writing to it makes every variable uncertain.
+     */
+    private function bindReferenceTargets(Expr $pattern): bool
+    {
+        $found = false;
+        foreach ($this->patternItems($pattern) as $item) {
+            if (!$item->byRef) {
+                continue;
+            }
+            $found = true;
+            $target = $this->resolveVariable($item->value);
+            if ($target instanceof LiteralName) {
+                $target->assignValue($this->scope, new ByReference(UnknownVarRef::$ANY, $this->scope));
+            }
+        }
+        if ($found) {
+            $this->setCurrentVarsMutable();
+        }
+        return $found;
+    }
+
+    /** Every item of a destructuring pattern, outer before nested, left to right. */
+    private function patternItems(Expr $pattern): array
+    {
+        $items = array();
+        foreach ($pattern->items as $item) {
+            if ($item === null) {
+                continue;
+            }
+            $items[] = $item;
+            if ($item->value instanceof Expr\List_ || $item->value instanceof Expr\Array_) {
+                array_push($items, ...$this->patternItems($item->value));
+            }
+        }
+        return $items;
+    }
+
+    /** Variables whose value decides where a pattern item reads from or writes to. */
+    private function namesReadByTarget(Expr\ArrayItem $item): array
+    {
+        $exprs = array($item->key);
+        $target = $item->value;
+        while ($target instanceof Expr\ArrayDimFetch || $target instanceof Expr\PropertyFetch) {
+            $exprs[] = $target instanceof Expr\ArrayDimFetch ? $target->dim : $target->name;
+            $target = $target->var;
+        }
+        if ($target instanceof Expr\Variable) {
+            $exprs[] = $target->name;
+        }
+        $exprs = array_filter($exprs, function ($expr) {
+            return $expr instanceof Expr;
+        });
+        $names = array();
+        foreach ((new NodeFinder())->findInstanceOf($exprs, Expr\Variable::class) as $var) {
+            if (is_string($var->name)) {
+                $names[] = $var->name;
+            }
+        }
+        return $names;
     }
 
     private function onAssignRef(Expr\AssignRef $expr)
@@ -736,14 +1008,30 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     private function assign(VarRef $var, ?ValRef $val = null)
     {
         $didAssign = false;
-        if ($val !== null) {
-            $hops = 0;
-            while (($oldValue = $var->getValue($this->scope)) instanceof ByReference) {
-                $var = $oldValue->getVariable();
-                if (++$hops > 32) {
-                    throw new Exceptions\UnknownValueException("Reference cycle");
-                }
+        if ($val === null) {
+            // `global $x` and by-reference captures share the value object with
+            // another scope: the old value must stop being trusted there too.
+            $oldValue = $var->getValue($this->scope);
+            if ($oldValue !== null) {
+                $oldValue->setMutable(true);
             }
+        }
+        $hops = 0;
+        while (($oldValue = $var->getValue($this->scope)) instanceof ByReference) {
+            $var = $oldValue->getVariable();
+            if (++$hops > 32) {
+                if ($val === null) {
+                    return; // already marked above
+                }
+                throw new Exceptions\UnknownValueException("Reference cycle");
+            }
+        }
+        if ($val === null && ($var instanceof ArrayAccessVariable || $var instanceof PropertyAccessVariable)) {
+            // The element may not exist yet, so there may be no old value to
+            // mark: record it as unknown, or its container looks unchanged.
+            $val = UnknownValRef::$INSTANCE;
+        }
+        if ($val !== null) {
             $didAssign = $var->assignValue($this->scope, $val);
         }
         if (!$didAssign) {
@@ -756,21 +1044,9 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                     $var = $var->getContext();
                 }
             }
-            if ($var instanceof ListVarRef) {
-                foreach ($var->getVars() as $listVar) {
-                    if ($listVar === null) {
-                        continue;
-                    }
-                    $oldValue = $listVar->getValue($this->scope);
-                    if ($oldValue !== null) {
-                        $oldValue->setMutable(true);
-                    }
-                }
-            } else {
-                $oldValue = $var->getValue($this->scope);
-                if ($oldValue !== null) {
-                    $oldValue->setMutable(true);
-                }
+            $oldValue = $var->getValue($this->scope);
+            if ($oldValue !== null) {
+                $oldValue->setMutable(true);
             }
         }
     }
@@ -783,77 +1059,69 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         }
     }
 
-    private function resolveValue(Expr $expr, $tryUnknownVar = false)
+    private function resolveValue(Expr $expr)
     {
         try {
             return Utils::getValueRef($expr);
         } catch (Exceptions\UnknownValueException $e) {
-            if ($tryUnknownVar) {
-                return $this->resolveVariable($expr)->getValue($this->scope);
-            }
             return null;
         }
     }
 
-    // See FutureVarRef for why $tryUnknownVar is needed
-    public function resolveVariable(Expr $var, $tryUnknownVar = false)
+    public function resolveVariable(Expr $var)
     {
         if ($var instanceof Expr\Variable) {
             $varName = $var->name;
             if (is_string($varName)) {
                 return new LiteralName($varName);
             } else {
-                $nameRef = $this->resolveValue($varName, $tryUnknownVar);
+                $nameRef = $this->resolveValue($varName);
                 if ($nameRef !== null && !$nameRef->isMutable()) {
-                    // Replace name in tree
-                    $var->name = $nameRef->getValue();
-                    return new LiteralName($nameRef->getValue());
+                    try {
+                        $name = Utils::dynamicName($nameRef->getValue());
+                    } catch (Exceptions\UnknownValueException $e) {
+                        return UnknownVarRef::$ANY;
+                    }
+                    if (preg_match('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D', $name)) {
+                        // Replace name in tree, unless it cannot be written as
+                        // a plain variable: `$n = 5; $$n` must not become `$5`.
+                        $var->name = $name;
+                    }
+                    return new LiteralName($name);
                 }
                 return UnknownVarRef::$ANY;
             }
-        } elseif ($var instanceof Expr\List_) {
-            $vars = array();
-            foreach ($var->items as $item) {
-                if ($item === null) {
-                    $vars[] = null;
-                    continue;
-                }
-                if($item->key !== null || $item->byRef) {
-                    throw new \Exception("Don't know how to handle element in list()");
-                }
-                $varExpr = $item->value;
-                $varRef = $this->resolveVariable($varExpr, $tryUnknownVar);
-                if ($varRef instanceof UnknownVarRef) {
-                    $varRef = new FutureVarRef($varExpr, $this);
-                }
-                $vars[] = $varRef;
-            }
-            return new ListVarRef($vars);
         } elseif ($var instanceof Expr\ArrayDimFetch) {
-            $arrVar = $this->resolveVariable($var->var, $tryUnknownVar);
+            $arrVar = $this->resolveVariable($var->var);
             if ($arrVar instanceof UnknownVarRef) {
                 return $arrVar;
             }
             if ($var->dim === null) { // e.g. $arr[] = 1;
-                $dim = new ScalarValue(null);
-            } else {
-                $dim = $this->resolveValue($var->dim, $tryUnknownVar);
+                return new ArrayAccessVariable($arrVar, null);
             }
+            $dim = $this->resolveValue($var->dim);
             if ($dim !== null && !$dim->isMutable()) {
-                return new ArrayAccessVariable($arrVar, $dim->getValue());
+                try {
+                    return new ArrayAccessVariable($arrVar, Utils::arrayKey($dim->getValue()));
+                } catch (Exceptions\UnknownValueException $e) {
+                    // Falls through: some unknown element of $arrVar.
+                }
             }
             return new UnknownVarRef($arrVar);
         } elseif ($var instanceof Expr\PropertyFetch) {
-            $objVar = $this->resolveVariable($var->var, $tryUnknownVar);
+            $objVar = $this->resolveVariable($var->var);
             if ($objVar instanceof UnknownVarRef) {
                 return $objVar;
             }
             if ($var->name instanceof Expr) {
-                $nameVal = $this->resolveValue($var->name, $tryUnknownVar);
+                $nameVal = $this->resolveValue($var->name);
+                $name = null;
                 if ($nameVal !== null && !$nameVal->isMutable()) {
-                    $name = $nameVal->getValue();
-                } else {
-                    $name = null;
+                    try {
+                        $name = Utils::dynamicName($nameVal->getValue());
+                    } catch (Exceptions\UnknownValueException $e) {
+                        // Falls through: some unknown property of $objVar.
+                    }
                 }
             } else {
                 $name = $var->name->name;

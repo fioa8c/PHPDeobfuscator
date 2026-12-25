@@ -1,0 +1,143 @@
+INPUT
+$p = ["strrev"];
+$q = $p;
+$q[0] = "strtoupper";
+echo $p[0]("abc");
+echo $q[0];
+OUTPUT
+$p = ["strrev"];
+$q = $p;
+$q[0] = "strtoupper";
+echo "cba";
+echo "strtoupper";
+INPUT
+$p = [["one"]];
+$q = $p;
+$p[0][0] = "two";
+$r = $p;
+$p[0][0] = "three";
+$r[0][0] = "four";
+echo $p[0][0], $q[0][0], $r[0][0];
+OUTPUT
+$p = [["one"]];
+$q = $p;
+$p[0][0] = "two";
+$r = $p;
+$p[0][0] = "three";
+$r[0][0] = "four";
+echo "three", "one", "four";
+INPUT
+$p = ["one", "two"];
+$q = $p;
+$q[] = "three";
+unset($p[0]);
+echo count($p), count($q);
+OUTPUT
+$p = ["one", "two"];
+$q = $p;
+$q[] = "three";
+unset($p[0]);
+echo 1, 3;
+INPUT
+$c = ["one"];
+$p = [$c, "k" => $c];
+$p[0][0] = "two";
+echo $c[0], $p[0][0], $p["k"][0];
+OUTPUT
+$c = ["one"];
+$p = [$c, "k" => $c];
+$p[0][0] = "two";
+echo "one", "two", "one";
+INPUT
+$p = "abc";
+$q = $p;
+$q[0] = "Z";
+echo $p, $q;
+OUTPUT
+$p = "abc";
+$q = $p;
+$q[0] = "Z";
+echo "abc", "Zbc";
+INPUT
+$b = "one";
+$x =& $b;
+$y = $x;
+$b = "two";
+echo $x, $y;
+OUTPUT
+$b = "one";
+$x =& $b;
+$y = $x;
+$b = "two";
+echo "two", "one";
+INPUT
+$p = ["one"];
+$f = function () use($p) {
+    $p[0] = "two";
+};
+$f();
+echo $p[0];
+OUTPUT
+$p = ["one"];
+$f = function () use($p) {
+    $p[0] = "two";
+};
+$f();
+echo "one";
+INPUT
+$a = ["one"];
+$a[1] = $a;
+$a[1][0] = "two";
+echo $a[0], $a[1][0], count($a[1]);
+OUTPUT
+$a = ["one"];
+$a[1] = $a;
+$a[1][0] = "two";
+echo "one", "two", 1;
+INPUT
+$a = ["x"];
+$a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a;
+$a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a;
+$a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a; $a[] = $a;
+echo count($a);
+echo $a[0];
+OUTPUT
+$a = ["x"];
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+$a[] = $a;
+echo count($a);
+echo "x";
+INPUT
+$p = new stdClass();
+$p->v = "one";
+$q = [$p];
+$q[0]->v = "two";
+echo $p->v;
+OUTPUT
+$p = new stdClass();
+$p->v = "one";
+$q = [$p];
+$q[0]->v = "two";
+echo "two";

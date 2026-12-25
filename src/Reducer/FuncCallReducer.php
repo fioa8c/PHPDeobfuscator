@@ -133,13 +133,9 @@ class FuncCallReducer extends AbstractReducer
      * assigned a closure literal at global scope. Returns a fully-evaluated
      * scalar replacement node, or null to leave the call site untouched.
      *
-     * Strategy: build a synthetic parameter-less closure literal whose body
-     * binds the call's arguments to the original closure's parameter names
-     * and then runs the original body. EvalReducer::runEvalTree drives the
-     * full pipeline on the synthetic source; the closure-literal wrapper
-     * isolates the synthetic locals from the caller's scope (the Resolver
-     * is shared with the outer traversal). If the reduced body's last stmt
-     * is a Return_ with a known scalar VALUE, return that scalar.
+     * Strategy: reduce the body with the call's arguments bound to the
+     * closure's parameters (see runBoundBody). If the reduced body's last
+     * stmt is a Return_ with a known scalar VALUE, return that scalar.
      */
     private function resolveGlobalsLiteralClosureCall(Node\Expr\FuncCall $node): ?Node
     {
@@ -171,24 +167,60 @@ class FuncCallReducer extends AbstractReducer
         }
 
         try {
-            $printer = new \PHPDeobfuscator\ExtendedPrettyPrinter();
-            $bindings = '';
+            $argNodes = [];
             foreach ($closure->params as $i => $param) {
                 $paramName = $param->var->name;
                 if (!is_string($paramName)) {
                     return null;
                 }
-                $argSrc = $printer->prettyPrintExpr($node->args[$i]->value);
-                $bindings .= '$' . $paramName . ' = ' . $argSrc . ";\n";
+                $argNodes[$paramName] = Utils::cloneAst($node->args[$i]->value);
             }
-            $bodySrc = $printer->prettyPrint($closure->stmts);
-            $source = "function () {\n" . $bindings . $bodySrc . "\n};";
-            $stmts = $this->evalReducer->runEvalTree($source);
+            $stmts = $this->runBoundBody($argNodes, $closure->stmts);
         } catch (\Throwable $e) {
             return null;
         }
         $value = $this->extractInlinedReturn($stmts);
         return $value === null ? null : Utils::scalarToNode($value);
+    }
+
+    /**
+     * Reduce a function body with its parameters bound to the given arguments.
+     *
+     * The body runs in a synthetic parameter-less closure, which isolates its
+     * locals from the caller's scope (the Resolver is shared with the outer
+     * traversal). Arguments belong to the caller, though: in `f("one", $a)`
+     * the `$a` is not f's own parameter `$a`. So every argument is evaluated
+     * into a temporary before the first parameter exists; binding them one by
+     * one would let a later argument read an earlier parameter and replace
+     * attacker input with a constant. The NUL in the temporaries' names keeps
+     * them apart from any variable written in the sample.
+     *
+     * The closure is built in memory: printing the body and parsing it back
+     * cost more than the reduction itself on samples that call a decoder
+     * thousands of times.
+     *
+     * @param array<string, Node\Expr> $argNodes parameter name => argument
+     * @return Node\Stmt[] the reduced closure, for extractInlinedReturn()
+     */
+    private function runBoundBody(array $argNodes, array $body): array
+    {
+        $temporaries = [];
+        $bindings = [];
+        foreach ($argNodes as $paramName => $argNode) {
+            if ($argNode instanceof Node\Scalar && !($argNode instanceof Node\Scalar\Encapsed)) {
+                $value = $argNode; // a literal reads no variable, needs no temporary
+            } else {
+                $value = new Node\Expr\Variable("\0arg" . count($temporaries));
+                $temporaries[] = new Node\Stmt\Expression(new Node\Expr\Assign($value, $argNode));
+                $value = clone $value;
+            }
+            $bindings[] = new Node\Stmt\Expression(
+                new Node\Expr\Assign(new Node\Expr\Variable((string) $paramName), $value));
+        }
+        $closure = new Node\Expr\Closure([
+            'stmts' => array_merge($temporaries, $bindings, Utils::cloneAst($body)),
+        ]);
+        return $this->evalReducer->runEvalStmts([new Node\Stmt\Expression($closure)]);
     }
 
     /**
@@ -247,9 +279,8 @@ class FuncCallReducer extends AbstractReducer
 
     /**
      * Fallback for calls to user-defined functions registered by
-     * UserFunctionPrepass. Mirrors resolveGlobalsLiteralClosureCall:
-     * builds a synthetic closure that binds the call's arguments to the
-     * function's parameter names, runs the body through EvalReducer::runEvalTree,
+     * UserFunctionPrepass. Mirrors resolveGlobalsLiteralClosureCall: reduces
+     * the body with the arguments bound to the parameters (see runBoundBody)
      * and returns the scalar result if the body reduces fully.
      */
     private function tryInlineUserFunction(string $name, Node\Expr\FuncCall $node): ?Node
@@ -304,7 +335,7 @@ class FuncCallReducer extends AbstractReducer
         }
 
         try {
-            $bindings = [];
+            $argNodes = [];
             $argValues = [];
             $cacheable = true;
             foreach ($func->params as $i => $param) {
@@ -323,8 +354,7 @@ class FuncCallReducer extends AbstractReducer
                     $argNode = Utils::cloneAst($node->args[$i]->value);
                     $cacheable = false;
                 }
-                $bindings[] = new Node\Stmt\Expression(
-                    new Node\Expr\Assign(new Node\Expr\Variable($paramName), $argNode));
+                $argNodes[$paramName] = $argNode;
             }
             // Unknown arguments: the result is only worth caching when it was a
             // failure - a function that could not be reduced with opaque inputs
@@ -341,13 +371,7 @@ class FuncCallReducer extends AbstractReducer
                     return $cached === null ? null : Utils::scalarToNode($cached);
                 }
             }
-            // Build the synthetic closure in memory: printing the body and
-            // parsing it back cost more than the reduction itself on samples
-            // that call a decoder thousands of times.
-            $closure = new Node\Expr\Closure([
-                'stmts' => array_merge($bindings, Utils::cloneAst($func->stmts)),
-            ]);
-            $stmts = $this->evalReducer->runEvalStmts([new Node\Stmt\Expression($closure)]);
+            $stmts = $this->runBoundBody($argNodes, $func->stmts);
         } catch (\Throwable $e) {
             return null;
         }

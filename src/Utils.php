@@ -9,6 +9,7 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Scalar;
 
 use PHPDeobfuscator\ValRef\ArrayVal;
+use PHPDeobfuscator\ValRef\ByReference;
 use PHPDeobfuscator\ValRef\ScalarValue;
 
 class Utils
@@ -94,6 +95,25 @@ class Utils
         return $valRef;
     }
 
+    /**
+     * What a by-value read of $val yields: PHP copies strings and arrays, reads
+     * through references, and shares objects. Null if a reference is unknown.
+     */
+    public static function copyValue(?ValRef $val): ?ValRef
+    {
+        if ($val instanceof ByReference) {
+            try {
+                $val = $val->getTarget();
+            } catch (Exceptions\UnknownValueException $e) {
+                return null;
+            }
+        }
+        if ($val instanceof ArrayVal) {
+            return $val->copy();
+        }
+        return $val instanceof ScalarValue ? clone $val : $val;
+    }
+
     public static function getValue(Node $node)
     {
         return self::getValueRef($node)->getValue();
@@ -111,6 +131,40 @@ class Utils
             throw new Exceptions\UnknownValueException("Object operand");
         }
         return $value;
+    }
+
+    /**
+     * The key PHP uses for `$arr[$value]`. Converts explicitly, because letting
+     * PHP do it raises deprecations on stdout, and refuses values that are not
+     * legal keys: a sample may use an array or object as an offset on purpose.
+     *
+     * @return int|string
+     */
+    public static function arrayKey($value)
+    {
+        if (is_int($value) || is_string($value)) {
+            return $value;
+        }
+        if ($value === null) {
+            return '';
+        }
+        if (is_bool($value)) {
+            return (int) $value;
+        }
+        // Outside this range the conversion depends on the platform.
+        if (is_float($value) && abs($value) < 2 ** 53) {
+            return (int) $value;
+        }
+        throw new Exceptions\UnknownValueException("Not a usable array key");
+    }
+
+    /** The name PHP uses for `$$value` or `$obj->$value`; see arrayKey(). */
+    public static function dynamicName($value): string
+    {
+        if (is_scalar($value) || $value === null) {
+            return (string) $value;
+        }
+        throw new Exceptions\UnknownValueException("Not a usable name");
     }
 
     public static function refsToValues(array $refs)

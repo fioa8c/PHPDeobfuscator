@@ -1,0 +1,236 @@
+INPUT
+$x = "old";
+list(list($x)) = $q;
+echo $x;
+OUTPUT
+$x = "old";
+list(list($x)) = $q;
+echo $x;
+INPUT
+$x = "old";
+list($y, $x) = ["one"];
+echo $y;
+echo $x;
+OUTPUT
+$x = "old";
+list($y, $x) = ["one"];
+echo "one";
+echo $x;
+INPUT
+$x = "old";
+list($y, list($x)) = ["one"];
+echo $y;
+echo $x;
+OUTPUT
+$x = "old";
+list($y, list($x)) = ["one"];
+echo "one";
+echo $x;
+INPUT
+list($a, list(, $b)) = ["one", ["two", "three"]];
+echo $a, $b;
+OUTPUT
+list($a, list(, $b)) = ["one", ["two", "three"]];
+echo "one", "three";
+INPUT
+["k" => $a, 2 => $b] = ["k" => "one", 2 => "two"];
+echo $a, $b;
+OUTPUT
+["k" => $a, 2 => $b] = ["k" => "one", 2 => "two"];
+echo "one", "two";
+INPUT
+$a = ["one"];
+list(&$x) = $a;
+$x = "known";
+$a[0] = "changed";
+echo $x;
+OUTPUT
+$a = ["one"];
+list(&$x) = $a;
+$x = "known";
+$a[0] = "changed";
+echo $x;
+INPUT
+$a = ["k" => ["one"]];
+["k" => [&$x]] = $a;
+$x = "known";
+$a["k"][0] = "changed";
+echo $x;
+OUTPUT
+$a = ["k" => ["one"]];
+["k" => [&$x]] = $a;
+$x = "known";
+$a["k"][0] = "changed";
+echo $x;
+INPUT
+$a = [["one"]];
+foreach ($a as [&$x]) {
+    $x = "known";
+    $a[0][0] = "changed";
+    echo $x;
+}
+OUTPUT
+$a = [["one"]];
+foreach ($a as [&$x]) {
+    $x = "known";
+    $a[0][0] = "changed";
+    echo $x;
+}
+INPUT
+$a = ["one"];
+while ($q) {
+    echo $a[0];
+    [&$x] = $a;
+    $x = "changed";
+}
+OUTPUT
+$a = ["one"];
+while ($q) {
+    echo $a[0];
+    [&$x] = $a;
+    $x = "changed";
+}
+INPUT
+$y = "old";
+$x =& $y;
+list($x) = ["new"];
+echo $y;
+OUTPUT
+$y = "old";
+$x =& $y;
+list($x) = ["new"];
+echo "new";
+INPUT
+$y = "old";
+$x =& $y;
+list($x) = [$q];
+echo $y;
+OUTPUT
+$y = "old";
+$x =& $y;
+list($x) = [$q];
+echo $y;
+INPUT
+$a = ["k"];
+list($a[1]) = $q;
+echo implode(",", $a);
+OUTPUT
+$a = ["k"];
+list($a[1]) = $q;
+echo implode(",", $a);
+INPUT
+list($x, $x, $y) = ["first", "second", "third"];
+echo $x;
+echo $y;
+OUTPUT
+list($x, $x, $y) = ["first", "second", "third"];
+echo $x;
+echo "third";
+INPUT
+$a = [];
+list($a[], $a[]) = ["p", "q"];
+echo implode(",", $a);
+OUTPUT
+$a = [];
+list($a[], $a[]) = ["p", "q"];
+echo implode(",", $a);
+INPUT
+$y = "p";
+list($$y, $y) = [$q, "x"];
+echo $y;
+OUTPUT
+$y = "p";
+list(${$y}, $y) = [$q, "x"];
+echo $y;
+INPUT
+$a = ["1", "2"];
+list($a[1], $b) = $a;
+echo $a[1], $b;
+OUTPUT
+$a = ["1", "2"];
+list($a[1], $b) = $a;
+echo "1", "2";
+INPUT
+$a = [["one"]];
+[&$x] = $a;
+$x[0] = "z";
+$x = "known";
+$a[0] = "changed";
+echo $x;
+OUTPUT
+$a = [["one"]];
+[&$x] = $a;
+$x[0] = "z";
+$x = "known";
+$a[0] = "changed";
+echo $x;
+INPUT
+$p = [["one"]];
+[$q] = [$p];
+$q[0][0] = "two";
+echo $p[0][0], $q[0][0];
+OUTPUT
+$p = [["one"]];
+[$q] = [$p];
+$q[0][0] = "two";
+echo "one", "two";
+INPUT
+$p = "abc";
+list($t) = [$p];
+$t[0] = "Z";
+echo $p, $t;
+OUTPUT
+$p = "abc";
+list($t) = [$p];
+$t[0] = "Z";
+echo "abc", "Zbc";
+INPUT
+$i = "0";
+$a = ["x0" => "p", "x1" => "q"];
+list($i, $a["x" . $i]) = ["1", "z"];
+echo $a["x0"];
+OUTPUT
+$i = "0";
+$a = ["x0" => "p", "x1" => "q"];
+list($i, $a["x" . $i]) = ["1", "z"];
+echo $a["x0"];
+INPUT
+$n = "p";
+$r = "old";
+list($n, $$n) = ["r", $q];
+echo $r;
+OUTPUT
+$n = "p";
+$r = "old";
+list($n, ${$n}) = ["r", $q];
+echo $r;
+INPUT
+$n = "p";
+$r = "old";
+foreach ($q as list($n, $$n)) {
+}
+echo $r;
+OUTPUT
+$n = "p";
+$r = "old";
+foreach ($q as list($n, ${$n})) {
+}
+echo $r;
+INPUT
+$x = "old";
+function g($q)
+{
+    global $x;
+    list($x) = $q;
+}
+g($q);
+echo $x;
+OUTPUT
+$x = "old";
+function g($q)
+{
+    global $x;
+    list($x) = $q;
+}
+g($q);
+echo $x;

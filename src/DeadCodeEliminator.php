@@ -444,15 +444,12 @@ class DeadCodeEliminator
         foreach ($node->getSubNodeNames() as $sub) {
             $child = $node->$sub;
             if (is_array($child) && $this->isStmtList($child)) {
+                // Already recurses into each kept statement. Descending again
+                // here would double the work at every nesting level.
                 if ($this->stripDeadAssignments($child, $reads, $pinned)) {
                     $changed = true;
                 }
                 $node->$sub = $child;
-                foreach ($child as $c) {
-                    if ($c instanceof Node) {
-                        $this->descendControlFlow($c, $reads, $pinned, $changed);
-                    }
-                }
             } elseif ($child instanceof Node) {
                 $this->descendControlFlow($child, $reads, $pinned, $changed);
             } elseif (is_array($child)) {
