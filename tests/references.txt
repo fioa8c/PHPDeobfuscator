@@ -1,0 +1,160 @@
+INPUT
+$k = "keep";
+$a = ["a", "b"];
+foreach ($a as &$x) {
+    $x = "n";
+    echo $a[0];
+}
+echo $a[1], $k;
+OUTPUT
+$k = "keep";
+$a = ["a", "b"];
+foreach ($a as &$x) {
+    $x = "n";
+    echo $a[0];
+}
+echo $a[1], "keep";
+INPUT
+$a = ["a", "b"];
+foreach ($a as &$x) {
+}
+$b = $a;
+$x = "n";
+echo $b[1];
+$a = ["k"];
+echo $a[0];
+OUTPUT
+$a = ["a", "b"];
+foreach ($a as &$x) {
+}
+$b = $a;
+$x = "n";
+echo $b[1];
+$a = ["k"];
+echo "k";
+INPUT
+$a = ["a", "b"];
+foreach ($a as $x) {
+    $x = "n";
+}
+echo $a[0];
+OUTPUT
+$a = ["a", "b"];
+foreach ($a as $x) {
+    $x = "n";
+}
+echo "a";
+INPUT
+$z = ["b", "a"];
+$q = $z;
+sort($z);
+echo $z[0];
+echo $q[0];
+OUTPUT
+$z = ["b", "a"];
+$q = $z;
+sort($z);
+echo $z[0];
+echo "b";
+INPUT
+$z = ["k" => ["b", "a"], "o" => "other"];
+sort($z["k"]);
+echo $z["k"][0];
+echo $z["o"];
+OUTPUT
+$z = ["k" => ["b", "a"], "o" => "other"];
+sort($z["k"]);
+echo $z["k"][0];
+echo "other";
+INPUT
+$z = ["b", "a"];
+$f = "sort";
+for ($i = 0; $i < 2; $i++) {
+    echo $z[0];
+    $f($z);
+}
+OUTPUT
+$z = ["b", "a"];
+$f = "sort";
+for ($i = 0; $i < 2; $i++) {
+    echo $z[0];
+    sort($z);
+}
+INPUT
+$z = ["b", "a"];
+$last = end($z);
+echo $z[0];
+OUTPUT
+$z = ["b", "a"];
+$last = end($z);
+echo "b";
+INPUT
+$n = 7;
+$t = str_replace("a", "b", "aa", $n);
+echo $n;
+echo str_replace("a", "b", "aa");
+OUTPUT
+$n = 7;
+$t = str_replace("a", "b", "aa", $n);
+echo $n;
+echo "bb";
+INPUT
+$k = "keep";
+$y = "old";
+set($k, $y);
+echo $k;
+echo $y;
+function set($a, &$p)
+{
+    $p = "n";
+}
+OUTPUT
+$k = "keep";
+$y = "old";
+set($k, $y);
+echo "keep";
+echo $y;
+function set($a, &$p)
+{
+    $p = "n";
+}
+INPUT
+function set(&$p)
+{
+    $p = "n";
+}
+$y = "old";
+function g()
+{
+    global $y;
+    set($y);
+}
+g();
+echo $y;
+OUTPUT
+function set(&$p)
+{
+    $p = "n";
+}
+$y = "old";
+function g()
+{
+    global $y;
+    set($y);
+}
+g();
+echo $y;
+INPUT
+$f = function (&$p) {
+    $p = "n";
+};
+$y = "old";
+$f($y);
+echo $y;
+OUTPUT
+$f = function (&$p) {
+    $p = "n";
+};
+$y = "old";
+$f($y);
+echo $y;

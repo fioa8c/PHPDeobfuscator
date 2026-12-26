@@ -25,6 +25,8 @@ class GlobalEffects
     /** Stands for every function: what a call to an unknown name may run. */
     private const ANY = '*';
     private const CLOSURE = '{closure}';
+    /** Builtins that take a reference but at most move the array's internal pointer. */
+    private const KEEPS_ARGUMENTS = array('end', 'reset', 'next', 'prev', 'each', 'current', 'key', 'extract');
 
     /** @var array<string, \stdClass[]> bodies by key: `name`, `::method` or CLOSURE */
     private array $bodies = array();
@@ -46,6 +48,8 @@ class GlobalEffects
     private int $order = 0;
     private array $topWrites = array();
     private array $topCalls = array();
+    /** Calls seen so far, as [call, body or null, order]: who is called is only known at the end. */
+    private array $pendingCalls = array();
 
     /** Analyse a file, or code from an eval() that runs at the current position. */
     public function collect(array $nodes): void
@@ -54,13 +58,30 @@ class GlobalEffects
         $this->order = 0;
         $this->topWrites = array();
         $this->topCalls = array();
+        $this->pendingCalls = array();
         $new = array();
         $this->walkAll($nodes, $new);
 
         foreach ($new as $body) {
+            $this->bodies[$body->key][] = $body;
+        }
+        foreach ($this->pendingCalls as list($call, $caller, $order)) {
+            foreach ($this->writtenArguments($call) as $argument) {
+                $name = $this->baseVariable($argument)->name;
+                if (!is_string($name)) {
+                    continue;
+                }
+                if ($caller !== null) {
+                    $caller->assigned[$name] = true;
+                } else {
+                    $this->topWrites[$name] = max($order, $this->topWrites[$name] ?? 0);
+                }
+            }
+        }
+        $this->pendingCalls = array();
+        foreach ($new as $body) {
             $body->writes = array_intersect_key($body->assigned, $body->imports);
             $this->written += $body->writes;
-            $this->bodies[$body->key][] = $body;
         }
         $this->reachable = array();
         $firstCalls = $this->firstCalls();
@@ -108,6 +129,58 @@ class GlobalEffects
             $names += $this->reach($key);
         }
         return array_map('strval', array_keys($names));
+    }
+
+    /**
+     * Arguments that a call takes by reference, and so may write: `$z` in
+     * `sort($z)`. Only those that name a variable, an element or a property.
+     *
+     * Not covered: methods of classes that the file does not declare, and
+     * functions whose name is not known (only the file's closures are considered).
+     *
+     * @param ?string $name the function name, if the call's own is an expression
+     * @return Expr[]
+     */
+    public function writtenArguments(Expr $call, ?string $name = null): array
+    {
+        if (!($call instanceof Expr\FuncCall)) {
+            $key = $this->calledKeys($call)[0];
+        } else {
+            if ($call->name instanceof Node\Name) {
+                $name = $call->name->toString();
+            }
+            $key = $name === null ? self::CLOSURE : $this->functionKey($name);
+        }
+        $parameters = array();
+        foreach ($this->bodies[$key] ?? array() as $body) {
+            array_push($parameters, ...$body->byRef);
+        }
+        if (!isset($this->bodies[$key]) && !in_array($key, self::KEEPS_ARGUMENTS, true)) {
+            $parameters = self::builtinParameters($key)['byRef'];
+        }
+        $written = array();
+        foreach ($parameters ? $call->args : array() as $position => $arg) {
+            if (!($arg instanceof Node\Arg) || $arg->unpack || $this->baseVariable($arg->value) === null) {
+                continue;
+            }
+            foreach ($parameters as list($index, $parameter, $variadic)) {
+                if ($arg->name !== null ? $arg->name->name === $parameter
+                    : $position === $index || ($variadic && $position > $index)) {
+                    $written[] = $arg->value;
+                    break;
+                }
+            }
+        }
+        return $written;
+    }
+
+    /** The variable that holds an element or property; null if it is not in one. */
+    private function baseVariable(Expr $target): ?Expr\Variable
+    {
+        while ($target instanceof Expr\ArrayDimFetch || $target instanceof Expr\PropertyFetch) {
+            $target = $target->var;
+        }
+        return $target instanceof Expr\Variable ? $target : null;
     }
 
     /**
@@ -212,7 +285,7 @@ class GlobalEffects
         if (function_exists($name) && ($function = new \ReflectionFunction($name))->isInternal()) {
             foreach ($function->getParameters() as $position => $parameter) {
                 if ($parameter->isPassedByReference()) {
-                    $result['byRef'][] = $position;
+                    $result['byRef'][] = array($position, $parameter->getName(), $parameter->isVariadic());
                 }
                 if (strpos((string) $parameter->getType(), 'callable') !== false
                     || strpos($parameter->getName(), 'callback') !== false) {
@@ -266,8 +339,16 @@ class GlobalEffects
         } elseif ($node instanceof Stmt\ClassMethod) {
             $key = '::' . $node->name->toLowerString();
         }
+        $byRef = array();
+        foreach ($node->getParams() as $position => $param) {
+            if ($param->byRef) {
+                $name = $param->var instanceof Expr\Variable ? $param->var->name : null;
+                $byRef[] = array($position, $name, $param->variadic);
+            }
+        }
         return (object) array(
             'key' => $key,
+            'byRef' => $byRef,
             'order' => $this->order,
             'imports' => array(),
             'assigned' => array(),
@@ -317,12 +398,8 @@ class GlobalEffects
 
     private function recordCall(Expr $node): void
     {
-        if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {
-            foreach (self::builtinParameters($this->functionKey($node->name->toString()))['byRef'] as $position) {
-                if (isset($node->args[$position]) && $node->args[$position] instanceof Node\Arg) {
-                    $this->recordWrite($node->args[$position]->value);
-                }
-            }
+        if ($node->args) {
+            $this->pendingCalls[] = array($node, $this->body, $this->body === null ? ++$this->order : 0);
         }
         foreach ($this->calledKeys($node) as $key) {
             if ($this->body !== null) {
