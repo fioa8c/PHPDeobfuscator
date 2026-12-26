@@ -1,0 +1,88 @@
+INPUT
+$host = DB_HOST;
+echo $host;
+echo ABSPATH . "wp-config.php";
+OUTPUT
+$host = DB_HOST;
+echo $host;
+echo ABSPATH . "wp-config.php";
+INPUT
+if (AUTH_PASS != "") {
+    echo md5(AUTH_PASS);
+}
+OUTPUT
+if (AUTH_PASS != "") {
+    echo md5(AUTH_PASS);
+}
+INPUT
+$parts = explode("/", JPATH_BASE);
+array_pop($parts);
+define("JPATH_ROOT", implode("/", $parts));
+echo JPATH_ROOT . "/cache";
+OUTPUT
+$parts = explode("/", JPATH_BASE);
+array_pop($parts);
+define("JPATH_ROOT", implode("/", $parts));
+echo JPATH_ROOT . "/cache";
+INPUT
+$f = strrev;
+echo $f("abc");
+echo strtoupper(word);
+OUTPUT
+$f = strrev;
+echo "cba";
+echo "WORD";
+INPUT
+$x = "\x26\x21\x2d" ^ EAJ;
+echo $x;
+$y = QTP;
+echo strtolower($y);
+OUTPUT
+$x = "c`g";
+echo "c`g";
+$y = QTP;
+echo "qtp";
+INPUT
+$flags = ("a" == $q ? APP_READ : 0) | APP_WRITE;
+echo strtolower(APP_WRITE);
+OUTPUT
+$flags = ("a" == $q ? APP_READ : 0) | APP_WRITE;
+echo strtolower(APP_WRITE);
+INPUT
+echo strtoupper(mode);
+define("mode", $_GET["m"]);
+echo strtoupper(mode);
+OUTPUT
+echo strtoupper(mode);
+define("mode", $_GET["m"]);
+echo strtoupper(mode);
+INPUT
+const secret = "abc";
+echo strrev(secret);
+OUTPUT
+const secret = "abc";
+echo strrev(secret);
+INPUT
+$n = "mo" . "de";
+define($n, $_GET["m"]);
+echo strtoupper(mode);
+OUTPUT
+$n = "mode";
+define($n, $_GET["m"]);
+echo strtoupper(mode);
+INPUT
+echo strtoupper(App\mode);
+echo strtoupper(PHP_BINARY);
+$x = "\x26" ^ E;
+echo strtolower(PHP_BINARY);
+OUTPUT
+echo strtoupper(App\mode);
+echo strtoupper(PHP_BINARY);
+$x = "c";
+echo strtolower(PHP_BINARY);
+INPUT
+define("KEY", "abc");
+echo strrev(KEY);
+OUTPUT
+define("KEY", "abc");
+echo "cba";
