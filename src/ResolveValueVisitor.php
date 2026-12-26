@@ -7,6 +7,7 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Scalar;
 
 use PHPDeobfuscator\ValRef\ArrayVal;
+use PHPDeobfuscator\ValRef\ByReference;
 use PHPDeobfuscator\ValRef\ObjectVal;
 use PHPDeobfuscator\ValRef\ScalarValue;
 use PHPDeobfuscator\ValRef\UnknownValRef;
@@ -62,7 +63,12 @@ class ResolveValueVisitor extends \PhpParser\NodeVisitorAbstract
                     throw new Exceptions\UnknownValueException("Not an array literal");
                 }
                 try {
-                    $valRef = Utils::getValueRef($item->value);
+                    if ($item->byRef) {
+                        $valRef = new ByReference($this->resolver->resolveVariable($item->value),
+                            $this->resolver->getCurrentScope());
+                    } else {
+                        $valRef = Utils::getValueRef($item->value);
+                    }
                     if (!$item->byRef && !($item->value instanceof Scalar)) {
                         $valRef = Utils::copyValue($valRef) ?? UnknownValRef::$INSTANCE;
                     }

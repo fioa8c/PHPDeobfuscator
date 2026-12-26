@@ -82,6 +82,12 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             // true => mark every variable mutable; an array => only those names.
             $this->setCurrentVarsMutable($mutableContext === true ? null : $mutableContext);
         }
+        if ($node instanceof Stmt\Expression) {
+            $call = $node->expr instanceof Expr\Assign ? $node->expr->expr : $node->expr;
+            if ($call instanceof Expr\FuncCall) {
+                $call->setAttribute(AttrName::STATEMENT_CALL, true);
+            }
+        }
         $this->globalEffects->enterNode($node);
         $this->updateNameScope($node, true);
         if ($this->changesScope($node)) {
@@ -331,6 +337,9 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
      */
     public function forgetWrittenBy(Expr $call): void
     {
+        if ($call instanceof Expr\FuncCall && $this->modifyArray($call)) {
+            return; // the new value is known
+        }
         $callee = null;
         if ($call instanceof Expr\FuncCall && $call->name instanceof Expr) {
             $callee = $this->functionName($this->resolveValue($call->name));
@@ -343,6 +352,93 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             }
         }
         $this->forgetGlobalsWrittenBy($call, $callee);
+    }
+
+    /**
+     * Apply array_push(), array_splice() and the like to a known array. The
+     * call stays in the output; false if its effect cannot be computed.
+     */
+    private function modifyArray(Expr\FuncCall $call): bool
+    {
+        if ($call->getAttribute(AttrName::STATEMENT_CALL) !== true || !($call->name instanceof Node\Name)
+            || !preg_match('/^array_(push|pop|shift|unshift|splice)$/D', $call->name->toLowerString(), $match)
+            || $this->getUserFunction($match[0]) !== null) {
+            return false;
+        }
+        $body = $this->scope->getFunction();
+        foreach ($body instanceof Expr\Closure ? $body->uses : array() as $use) {
+            if ($use->byRef) {
+                return false; // visited where it is declared, not each time it runs
+            }
+        }
+        $function = $match[1];
+        $args = array();
+        foreach ($call->args as $position => $arg) {
+            if (!($arg instanceof Node\Arg) || $arg->unpack || $arg->name !== null) {
+                return false;
+            }
+            if ($position > 0) {
+                $val = $this->resolveValue($arg->value);
+                $args[] = $val === null || $val->isMutable() ? UnknownValRef::$INSTANCE
+                    : Utils::copyValue($val) ?? UnknownValRef::$INSTANCE;
+            }
+        }
+        if (!$call->args || (($function === 'pop' || $function === 'shift') && $args)) {
+            return false;
+        }
+        if ($function !== 'push') {
+            // `$r =& $z[0]` is tracked by position, which this may change.
+            foreach ($this->scope->getVariables() as $var) {
+                if ($var instanceof ByReference && $var->getVariable() instanceof ArrayAccessVariable) {
+                    return false;
+                }
+            }
+        }
+        try {
+            if ($function === 'splice') {
+                $args = $this->spliceArguments($args);
+            }
+            $varRef = $this->resolveVariable($call->args[0]->value);
+            $array = $varRef->getValue($this->scope);
+            if ($array === null || $varRef->getValue($this->scope) !== $array) {
+                return false; // unknown, or built for this read only
+            }
+            if ($array instanceof ByReference) {
+                $array = $array->getTarget();
+            }
+            $result = $array instanceof ArrayVal && $args !== null ? $array->modify($function, $args) : null;
+        } catch (Exceptions\BadValueException $e) {
+            return false;
+        }
+        if ($result === null) {
+            return false;
+        }
+        $call->setAttribute(AttrName::CALL_RESULT, $result);
+        return true;
+    }
+
+    /** Offset, length and replacement elements for array_splice(); null if they are not known. */
+    private function spliceArguments(array $args): ?array
+    {
+        if (!$args || count($args) > 3) {
+            return null;
+        }
+        $offset = $args[0]->getValue();
+        $length = isset($args[1]) ? $args[1]->getValue() : null;
+        if (!is_int($offset) || ($length !== null && !is_int($length))) {
+            return null;
+        }
+        $replacement = array();
+        if (isset($args[2])) {
+            if ($args[2] instanceof ArrayVal) {
+                $replacement = $args[2]->getElements();
+            } elseif ($args[2] instanceof ScalarValue) {
+                $replacement = $args[2]->getValue() === null ? array() : array($args[2]);
+            } else {
+                return null;
+            }
+        }
+        return array($offset, $length, $replacement);
     }
 
     private function functionName(?ValRef $value): ?string
@@ -998,7 +1094,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
 
     private function onAssign(Expr\Assign $expr)
     {
-        $valRef = $this->resolveValue($expr->expr);
+        $valRef = $this->resolveValue($expr->expr) ?? $expr->expr->getAttribute(AttrName::CALL_RESULT);
         if ($expr->var instanceof Expr\List_ || $expr->var instanceof Expr\Array_) {
             $this->assignDestructured($expr->var, $valRef);
             return;

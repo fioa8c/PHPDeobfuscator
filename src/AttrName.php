@@ -26,6 +26,18 @@ class AttrName
      * operand, so a node can carry both.
      */
     const LVALUE = 'lvalue';
+    /**
+     * Set by the Resolver on a call that is a whole statement, or all that one
+     * assigns (`f();`, `$x = f();`): it runs whenever the statement does, while
+     * `$a and f()` may not.
+     */
+    const STATEMENT_CALL = 'statementCall';
+    /**
+     * What a call returns, when its effect on its array argument was computed
+     * (`array_pop($z)`). Not a VALUE: the call must stay in the output, and
+     * reducers replace nodes that have one.
+     */
+    const CALL_RESULT = 'callResult';
     /** Set by GlobalEffects on a function-like node: what its body does to globals. */
     const GLOBAL_EFFECTS = 'globalEffects';
     /** Set by GlobalEffects on the file's top-level statements: their place in it. */

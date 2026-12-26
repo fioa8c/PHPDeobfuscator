@@ -1,0 +1,174 @@
+INPUT
+$filters = array("de", "co", "de", "_", "se", "ba");
+array_splice($filters, 4, 0, 64);
+$parse = implode("", array_reverse($filters));
+echo $parse("aGk=");
+OUTPUT
+$filters = array("de", "co", "de", "_", "se", "ba");
+array_splice($filters, 4, 0, 64);
+$parse = "base64_decode";
+echo "hi";
+INPUT
+$z = ["b"];
+array_push($z, "c", "d");
+array_unshift($z, "a");
+echo implode($z);
+$last = array_pop($z);
+$first = array_shift($z);
+$gone = array_splice($z, 0, 1);
+echo $last;
+echo $first;
+echo $gone[0];
+echo implode($z);
+OUTPUT
+$z = ["b"];
+array_push($z, "c", "d");
+array_unshift($z, "a");
+echo "abcd";
+$last = array_pop($z);
+$first = array_shift($z);
+$gone = array_splice($z, 0, 1);
+echo "d";
+echo "a";
+echo "b";
+echo "c";
+INPUT
+$z = ["a", $q];
+array_push($z, $_GET["x"], "k");
+echo $z[0];
+echo $z[1];
+echo $z[2];
+echo $z[3];
+OUTPUT
+$z = ["a", $q];
+array_push($z, $_GET["x"], "k");
+echo "a";
+echo $z[1];
+echo $z[2];
+echo "k";
+INPUT
+$z = ["a"];
+$copy = $z;
+array_push($z, "b");
+echo implode($copy);
+echo implode($z);
+OUTPUT
+$z = ["a"];
+$copy = $z;
+array_push($z, "b");
+echo "a";
+echo "ab";
+INPUT
+$z = ["a", "b"];
+if ($q) {
+    array_pop($z);
+    echo implode($z);
+}
+echo implode($z);
+OUTPUT
+$z = ["a", "b"];
+if ($q) {
+    array_pop($z);
+    echo "a";
+}
+echo implode($z);
+INPUT
+$z = ["a"];
+$q and array_push($z, "b");
+echo implode($z);
+OUTPUT
+$z = ["a"];
+$q and array_push($z, "b");
+echo implode($z);
+INPUT
+$z = ["a", "b"];
+echo array_pop($z) . "!";
+echo implode($z);
+OUTPUT
+$z = ["a", "b"];
+echo array_pop($z) . "!";
+echo implode($z);
+INPUT
+$z = ["a", "b"];
+$r =& $z[0];
+array_shift($z);
+$r = "n";
+echo $z[0];
+OUTPUT
+$z = ["a", "b"];
+$r =& $z[0];
+array_shift($z);
+$r = "n";
+echo $z[0];
+INPUT
+$z = ["a", "b"];
+array_splice($z, $q, 1);
+echo implode($z);
+OUTPUT
+$z = ["a", "b"];
+array_splice($z, $q, 1);
+echo implode($z);
+INPUT
+function name()
+{
+    $parts = ["rev", "str"];
+    $s = array_pop($parts);
+    array_push($parts, $s);
+    return implode(array_reverse($parts));
+}
+$f = name();
+echo $f("cba");
+OUTPUT
+function name()
+{
+    $parts = ["rev", "str"];
+    $s = array_pop($parts);
+    array_push($parts, $s);
+    return "strrev";
+}
+$f = "strrev";
+echo "abc";
+INPUT
+$z = ["a"];
+$f = function () use(&$z) {
+    array_push($z, "b");
+};
+$f();
+$f();
+echo implode($z);
+OUTPUT
+$z = ["a"];
+$f = function () use(&$z) {
+    array_push($z, "b");
+};
+$f();
+$f();
+echo implode($z);
+INPUT
+$x = "old";
+$z = [&$x];
+array_push($z, "b");
+$x = "new";
+echo $z[0];
+OUTPUT
+$x = "old";
+$z = [&$x];
+array_push($z, "b");
+$x = "new";
+echo "new";
+INPUT
+function run($q)
+{
+    $parts = ["a"];
+    array_push($parts, system($q));
+    return "k";
+}
+echo run("id");
+OUTPUT
+function run($q)
+{
+    $parts = ["a"];
+    array_push($parts, system($q));
+    return "k";
+}
+echo run("id");
