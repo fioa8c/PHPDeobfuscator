@@ -249,7 +249,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         }
         if ($this->isCall($node) && !($node instanceof Expr\FuncCall)) {
             // FuncCallReducer does this for function calls it cannot replace.
-            $this->forgetGlobalsWrittenBy($node);
+            $this->forgetWrittenBy($node);
         }
         return $retNode;
     }
@@ -266,7 +266,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     /**
      * Bind names to globals. The function gets a copy of each value: its body is
      * visited where it is declared, and must not change the globals there. A
-     * call does that, see forgetGlobalsWrittenBy().
+     * call does that, see forgetWrittenBy().
      */
     private function onGlobal(Stmt\Global_ $node): void
     {
@@ -324,16 +324,41 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         return $body === null ? null : spl_object_id($body); // GlobalEffects keeps it alive
     }
 
-    /** A call may run functions that write globals: their old values are gone. */
-    public function forgetGlobalsWrittenBy(Expr $call): void
+    /**
+     * A call that stays in the output may write its by-reference arguments
+     * (`sort($z)`) and the globals of the functions it runs: their old values
+     * are gone.
+     */
+    public function forgetWrittenBy(Expr $call): void
     {
         $callee = null;
         if ($call instanceof Expr\FuncCall && $call->name instanceof Expr) {
-            $nameRef = $this->resolveValue($call->name);
-            if ($nameRef instanceof ScalarValue && !$nameRef->isMutable()) {
-                $callee = (string) $nameRef->getValue();
+            $callee = $this->functionName($this->resolveValue($call->name));
+        }
+        foreach ($this->globalEffects->writtenArguments($call, $callee) as $argument) {
+            try {
+                $this->assign($this->resolveVariable($argument), null);
+            } catch (Exceptions\BadValueException $e) {
+                $this->setCurrentVarsMutable();
             }
         }
+        $this->forgetGlobalsWrittenBy($call, $callee);
+    }
+
+    private function functionName(?ValRef $value): ?string
+    {
+        if ($value instanceof ByReference) {
+            try {
+                $value = $value->getTarget();
+            } catch (Exceptions\BadValueException $e) {
+                return null;
+            }
+        }
+        return $value instanceof ScalarValue && !$value->isMutable() ? (string) $value->getValue() : null;
+    }
+
+    private function forgetGlobalsWrittenBy(Expr $call, ?string $callee): void
+    {
         $names = $this->globalEffects->writtenByCall($call, $callee);
         if (!$names) {
             return;
@@ -478,10 +503,8 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         $names = array();
         $roots = array();
         if ($loop instanceof Stmt\Foreach_) {
-            foreach (array($loop->keyVar, $loop->valueVar) as $target) {
-                if ($target !== null && !$this->collectAssignTarget($target, $names)) {
-                    return null;
-                }
+            if (!$this->collectForeachTargets($loop, $names)) {
+                return null;
             }
             $roots = $loop->stmts;
         } elseif ($loop instanceof Stmt\For_) {
@@ -604,6 +627,16 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             // Falls through: the operand may contain assignments.
         }
         if ($this->isCall($node)) {
+            $callee = null;
+            if ($node instanceof Expr\FuncCall && $node->name instanceof Expr\Variable && is_string($node->name->name)) {
+                // Not visited yet when looking ahead: use the variable itself.
+                $callee = $this->functionName($this->scope->getVariable($node->name->name));
+            }
+            foreach ($this->globalEffects->writtenArguments($node, $callee) as $argument) {
+                if (!$this->collectAssignTarget($argument, $names)) {
+                    return false;
+                }
+            }
             foreach ($this->globalEffects->writtenByCall($node) as $name) {
                 if ($this->scope->isGlobalName($name)) {
                     $names[] = $name;
@@ -621,10 +654,8 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         }
         if ($node instanceof Stmt\Foreach_) {
             // Nested-loop targets are reassigned each iteration too.
-            foreach (array($node->keyVar, $node->valueVar) as $target) {
-                if ($target !== null && !$this->collectAssignTarget($target, $names)) {
-                    return false;
-                }
+            if (!$this->collectForeachTargets($node, $names)) {
+                return false;
             }
             // Fall through to walk the iterated expression and body.
         }
@@ -641,6 +672,27 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                         return false;
                     }
                 }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Record what the header of a foreach writes. `foreach ($a as &$x)` makes
+     * $x an alias of each element, so $a may change whenever $x does, also
+     * after the loop. Taking $a for unknown from here on covers that: it only
+     * gets a value again once it is replaced, and then $x is no alias of it.
+     */
+    private function collectForeachTargets(Stmt\Foreach_ $loop, array &$names): bool
+    {
+        $targets = array($loop->keyVar, $loop->valueVar);
+        if ($loop->byRef && ($loop->expr instanceof Expr\Variable
+            || $loop->expr instanceof Expr\ArrayDimFetch || $loop->expr instanceof Expr\PropertyFetch)) {
+            $targets[] = $loop->expr;
+        }
+        foreach ($targets as $target) {
+            if ($target !== null && !$this->collectAssignTarget($target, $names)) {
+                return false;
             }
         }
         return true;

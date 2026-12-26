@@ -77,8 +77,8 @@ class FuncCallReducer extends AbstractReducer
             return $replacement = $this->replaceFunctionCall($node);
         } finally {
             if ($replacement === null) {
-                // The call stays: it may change globals when it runs.
-                $this->resolver->forgetGlobalsWrittenBy($node);
+                // The call stays: it may change variables when it runs.
+                $this->resolver->forgetWrittenBy($node);
             }
         }
     }
@@ -130,6 +130,9 @@ class FuncCallReducer extends AbstractReducer
     {
         if(!isset($this->funcCallMap[$name])) {
             return $this->tryInlineUserFunction($name, $node);
+        }
+        if ($this->resolver->getGlobalEffects()->writtenArguments($node)) {
+            return; // `str_replace($a, $b, $c, $count)`: the write to $count would vanish
         }
         $args = array();
         foreach ($node->args as $arg) {
