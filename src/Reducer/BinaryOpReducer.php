@@ -5,6 +5,7 @@ namespace PHPDeobfuscator\Reducer;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Expr\BinaryOp;
 use PHPDeobfuscator\AttrName;
+use PHPDeobfuscator\Exceptions\BadValueException;
 use PHPDeobfuscator\Utils;
 
 class BinaryOpReducer extends AbstractReducer
@@ -60,9 +61,40 @@ class BinaryOpReducer extends AbstractReducer
     /** `$a .= x` results longer than this stay as `.=` (the value is still tracked). */
     const MAX_INLINE_SELF_CONCAT = 4096;
 
+    /** Joined pieces longer than this stay apart, unless all of them are literals already. */
+    const MAX_JOINED_PIECES = 4096;
+
+    /**
+     * `$unknown . $t[1] . $t[2]` is `($unknown . $t[1]) . $t[2]`: join the last
+     * two operands when both are known, although the whole is not.
+     */
+    private function joinLastPieces(BinaryOp\Concat $node)
+    {
+        if (!($node->left instanceof BinaryOp\Concat)) {
+            return null;
+        }
+        $pair = new BinaryOp\Concat($node->left->right, $node->right);
+        $left = $this->left($pair);
+        $right = $this->right($pair);
+        if (is_array($left) || is_array($right)) {
+            return null;
+        }
+        $result = $left . $right;
+        if (strlen($result) > self::MAX_JOINED_PIECES
+            && !($pair->left instanceof String_ && $pair->right instanceof String_)) {
+            // A big value used on many lines would be copied into each of them.
+            return null;
+        }
+        return new BinaryOp\Concat($node->left->left, $this->postProcess($pair, $result), $node->getAttributes());
+    }
+
     public function reduceConcat(BinaryOp\Concat $node)
     {
-        $left = $this->left($node);
+        try {
+            $left = $this->left($node);
+        } catch (BadValueException $e) {
+            return $this->joinLastPieces($node);
+        }
         $right = $this->right($node);
         if (is_array($left) || is_array($right)) {
             return null;
