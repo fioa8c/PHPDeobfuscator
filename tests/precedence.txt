@@ -1,0 +1,36 @@
+INPUT
+echo ($q . "1") + 1;
+echo ($q . "1") - ($r . "2");
+echo ($q . "1") << 1;
+echo 1 >> ($q . "1");
+OUTPUT
+echo ($q . "1") + 1;
+echo ($q . "1") - ($r . "2");
+echo ($q . "1") << 1;
+echo 1 >> ($q . "1");
+INPUT
+echo $q . "1" + 1;
+OUTPUT
+echo ($q . "1") + 1;
+INPUT
+echo $q . ($r + 1) . ($r << 1);
+echo ($q + 1) . $r . "a";
+echo $q . "a" == $r . "b";
+echo $q + 1 - $r;
+OUTPUT
+echo $q . ($r + 1) . ($r << 1);
+echo $q + 1 . $r . "a";
+echo $q . "a" == $r . "b";
+echo $q + 1 - $r;
+INPUT
+echo (-3) ** $q;
+echo (-1.5) ** $q;
+echo -3 ** $q;
+echo $q ** -3;
+echo -3 * $q;
+OUTPUT
+echo (-3) ** $q;
+echo (-1.5) ** $q;
+echo -3 ** $q;
+echo $q ** -3;
+echo -3 * $q;

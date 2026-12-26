@@ -26,7 +26,7 @@ The deobfuscator is a two-pass AST rewrite around PHP-Parser. `Deobfuscator::deo
    - `ReducerVisitor` dispatches each node to a registered `Reducer` keyed by node class. Reducers may return a replacement node or a `MaybeStmtArray` (a sentinel that gets unfolded into multiple statements only when the parent is `Stmt\Expression`). It is also the robustness boundary for evaluating attacker-chosen operands: PHP warnings raised inside a reducer are swallowed (never printed), and any `\Error` a reduction throws (`ArithmeticError` on `1 << -1`, an object in string context, …) skips that one reduction instead of aborting the file. Operators fetch operands through `Utils::getOperandValue`, which treats objects as unknown.
    - `MetadataVisitor` (only with `$annotateReductions`) annotates the printed output with the original code per reduction.
 
-`ExtendedPrettyPrinter` handles the fake nodes (`EvalBlock`, etc.) when emitting source.
+`ExtendedPrettyPrinter` handles the fake nodes (`EvalBlock`, etc.) when emitting source. The input is parsed with PHP 7 precedence, so a concatenation under `+`, `-`, `<<` or `>>` is always printed in parentheses: PHP 8 would group it differently without them. Fixture coverage: `tests/precedence.txt`.
 
 ### Security analysis (`src/Analysis/`)
 
