@@ -122,10 +122,45 @@ class Deobfuscator
 
     public function parse($phpCode)
     {
-        $phpCode = str_ireplace('<?=', '<?php echo ', $phpCode);
-        $phpCode = str_ireplace('<?', '<?php ', $phpCode);
-        $phpCode = str_ireplace('<?php php', '<?php', $phpCode);
-        return $this->parser->parse($phpCode);
+        return $this->parser->parse($this->normalizeShortOpenTags($phpCode));
+    }
+
+    private function normalizeShortOpenTags(string $code): string
+    {
+        if (ini_get('short_open_tag')) {
+            return $code;
+        }
+
+        // Let the tokenizer recognize candidate tags even with short_open_tag
+        // disabled. Only copy edits for actual opening tag tokens back into the
+        // source, so strings, comments and other tokens retain their bytes.
+        $candidates = [];
+        $lexable = preg_replace_callback(
+            '/<\?(?!=|php(?=[ \t\r\n]|\z))/i',
+            static function (array $match) use (&$candidates): string {
+                $originalOffset = $match[0][1];
+                // Each earlier replacement added four bytes to the lexed copy.
+                $candidates[$originalOffset + 4 * count($candidates)] = $originalOffset;
+                return '<?php ';
+            },
+            $code,
+            flags: PREG_OFFSET_CAPTURE
+        );
+        if ($candidates === []) {
+            return $code;
+        }
+
+        $normalized = '';
+        $offset = 0;
+        foreach (\PhpToken::tokenize($lexable) as $token) {
+            if ($token->id !== T_OPEN_TAG || !isset($candidates[$token->pos])) {
+                continue;
+            }
+            $start = $candidates[$token->pos];
+            $normalized .= substr($code, $offset, $start - $offset) . '<?php ';
+            $offset = $start + 2;
+        }
+        return $normalized . substr($code, $offset);
     }
 
     public function prettyPrint(array $tree, $file = true)

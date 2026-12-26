@@ -1,0 +1,19 @@
+INPUT
+echo bin2hex('<?'), bin2hex('<?=');
+/* <? and <?= */
+$source = '<?php php';
+OUTPUT
+echo "3c3f", "3c3f3d";
+/* <? and <?= */
+$source = '<?php php';
+INPUT
+echo 'start';
+?><? $tag = '<? inside'; echo $tag; ?><?= 1 + 2 ?>
+<p>text</p>
+OUTPUT
+echo "start";
+$tag = '<? inside';
+echo "<? inside";
+echo 3;
+?>
+<p>text</p>

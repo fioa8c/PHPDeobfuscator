@@ -1,0 +1,96 @@
+INPUT
+namespace Demo;
+function strrev($s) { return "local"; }
+echo strrev("abc");
+echo \strrev("abc");
+OUTPUT
+namespace Demo;
+
+function strrev($s)
+{
+    return "local";
+}
+echo strrev("abc");
+echo "cba";
+INPUT
+namespace {
+    function ping() { return "global"; }
+}
+namespace Demo {
+    function ping() { return "local"; }
+    $f = "ping";
+    echo ping();
+    echo $f();
+}
+OUTPUT
+namespace {
+    function ping()
+    {
+        return "global";
+    }
+}
+namespace Demo {
+    function ping()
+    {
+        return "local";
+    }
+    $f = "ping";
+    echo ping();
+    echo \ping();
+}
+INPUT
+namespace Demo;
+use function Other\strrev;
+echo strrev("abc");
+OUTPUT
+namespace Demo;
+
+use function Other\strrev;
+echo strrev("abc");
+INPUT
+namespace Demo;
+function sort($values) {}
+$values = ["b", "a"];
+\sort(...[&$values]);
+echo $values[0];
+OUTPUT
+namespace Demo;
+
+function sort($values)
+{
+}
+$values = ["b", "a"];
+\sort(...[&$values]);
+echo $values[0];
+INPUT
+namespace Demo;
+$label = "before";
+extract(["label" => "after"]);
+echo $label;
+OUTPUT
+namespace Demo;
+
+$label = "before";
+extract(["label" => "after"]);
+echo $label;
+INPUT
+namespace {
+    function original($text) { return $text; }
+}
+namespace Demo {
+    use function original as alias;
+    echo alias("kept");
+}
+OUTPUT
+namespace {
+    function original($text)
+    {
+        return $text;
+    }
+}
+namespace Demo {
+    use function original as alias;
+    echo alias("kept");
+}
+OPTIONS
+remove-dead-code

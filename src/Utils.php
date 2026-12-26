@@ -86,6 +86,22 @@ class Utils
         return $isList ? $out : $out[0];
     }
 
+    /** A direct function name, or null when PHP may fall back to the global namespace. */
+    public static function resolvedFunctionName(Node\Name $name): ?string
+    {
+        return $name->getAttribute(AttrName::RESOLVED_FUNCTION, $name->toLowerString());
+    }
+
+    public static function hasPositionalArguments(Expr\FuncCall $call): bool
+    {
+        foreach ($call->args as $arg) {
+            if (!($arg instanceof Node\Arg) || $arg->name !== null || $arg->unpack || $arg->byRef) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static function getValueRef(Node $node)
     {
         $valRef = $node->getAttribute(AttrName::VALUE);

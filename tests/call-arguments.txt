@@ -1,0 +1,42 @@
+INPUT
+echo pow(exponent: 3, num: 2);
+echo count(...[[1, 2, 3]]);
+OUTPUT
+echo pow(exponent: 3, num: 2);
+echo count(...[[1, 2, 3]]);
+INPUT
+function join_words($a, $b) { return $a . $b; }
+echo join_words(b: 'b', a: 'a');
+OUTPUT
+function join_words($a, $b)
+{
+    return $a . $b;
+}
+echo join_words(b: 'b', a: 'a');
+INPUT
+$x = ['b', 'a'];
+sort(...[&$x]);
+echo $x[0];
+OUTPUT
+$x = ['b', 'a'];
+sort(...[&$x]);
+echo $x[0];
+INPUT
+function change(&...$args) { $args['option'] = "new"; }
+$x = "old";
+change(option: $x);
+echo $x;
+OUTPUT
+function change(&...$args)
+{
+    $args['option'] = "new";
+}
+$x = "old";
+change(option: $x);
+echo $x;
+INPUT
+$map = array_map(...);
+echo implode($map('strtoupper', ['a', 'b']));
+OUTPUT
+$map = array_map(...);
+echo implode($map('strtoupper', ['a', 'b']));

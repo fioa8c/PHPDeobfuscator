@@ -72,6 +72,9 @@ class FuncCallReducer extends AbstractReducer
 
     public function reduceFunctionCall(Node\Expr\FuncCall $node)
     {
+        if ($node->isFirstClassCallable()) {
+            return null;
+        }
         $replacement = null;
         try {
             return $replacement = $this->replaceFunctionCall($node);
@@ -85,8 +88,14 @@ class FuncCallReducer extends AbstractReducer
 
     private function replaceFunctionCall(Node\Expr\FuncCall $node)
     {
+        if (!Utils::hasPositionalArguments($node)) {
+            return null;
+        }
         if ($node->name instanceof Node\Name) {
-            $name = $node->name->toString();
+            $name = Utils::resolvedFunctionName($node->name);
+            if ($name === null || $name !== $node->name->toLowerString()) {
+                return null;
+            }
         } else {
             try {
                 $name = Utils::getValue($node->name);
@@ -106,13 +115,16 @@ class FuncCallReducer extends AbstractReducer
             if (!$this->isValidFunctionName($name)) {
                 return;
             }
-            $nameNode = new Node\Name($name);
+            // A callable string is absolute, independent of namespace and imports.
+            $nameNode = $node->getAttribute(AttrName::FUNCTION_CONTEXT) || str_contains($name, '\\')
+                ? new Node\Name\FullyQualified(ltrim($name, '\\'))
+                : new Node\Name($name);
             // Special case for MetadataVisitor
             $nameNode->setAttribute('replaces', $node->name);
             $node->name = $nameNode;
         }
         // Normalise to lowercase - function names are case insensitive
-        return $this->makeFunctionCall(strtolower($name), $node);
+        return $this->makeFunctionCall(strtolower(ltrim($name, '\\')), $node);
     }
 
     /**
@@ -129,18 +141,17 @@ class FuncCallReducer extends AbstractReducer
     private function makeFunctionCall($name, $node)
     {
         if(!isset($this->funcCallMap[$name])) {
+            if ($node->getAttribute(AttrName::FUNCTION_CONTEXT)) {
+                return null;
+            }
             return $this->tryInlineUserFunction($name, $node);
         }
-        if ($this->resolver->getGlobalEffects()->writtenArguments($node)) {
+        if ($this->resolver->getGlobalEffects()->writtenArguments($node) !== []) {
             return; // `str_replace($a, $b, $c, $count)`: the write to $count would vanish
         }
         $args = array();
         foreach ($node->args as $arg) {
-            $valRef = Utils::getValueRef($arg->value);
-            if ($arg->byRef) {
-                return; // "Call-time pass-by-reference has been removed"
-            }
-            $args[] = $valRef;
+            $args[] = Utils::getValueRef($arg->value);
         }
         return $this->funcCallMap[$name]->execute($name, $args, $node);
     }
@@ -171,18 +182,14 @@ class FuncCallReducer extends AbstractReducer
             return null;
         }
         $closure = $this->resolver->getGlobalClosure($dim->value);
-        if ($closure === null || $this->resolver->getGlobalEffects()->writesGlobals($closure)) {
+        if ($closure === null || $closure->getAttribute(AttrName::FUNCTION_CONTEXT)
+            || $node->getAttribute(AttrName::FUNCTION_CONTEXT)
+            || $this->resolver->getGlobalEffects()->writesGlobals($closure)) {
             return null; // the write would vanish along with the call
         }
         if (count($closure->params) !== count($node->args)) {
             return null;
         }
-        foreach ($node->args as $arg) {
-            if ($arg->unpack || $arg->byRef) {
-                return null;
-            }
-        }
-
         try {
             $argNodes = [];
             foreach ($closure->params as $i => $param) {
@@ -306,12 +313,6 @@ class FuncCallReducer extends AbstractReducer
         if ($func === null || $this->resolver->getGlobalEffects()->writesGlobals($func)) {
             return null; // a write to a global would vanish along with the call
         }
-        foreach ($node->args as $arg) {
-            if ($arg->unpack || $arg->byRef) {
-                return null;
-            }
-        }
-
         // Direct sandbox execution for calls the symbolic binder cannot model -
         // array arguments (array_map("chr", $table) decoders) or variadic
         // functions - but whose arguments are all fully known. The symbolic
@@ -436,9 +437,6 @@ class FuncCallReducer extends AbstractReducer
     {
         $vals = [];
         foreach ($node->args as $arg) {
-            if ($arg->unpack || $arg->byRef) {
-                return null;
-            }
             try {
                 $v = Utils::getValue($arg->value);
             } catch (\PHPDeobfuscator\Exceptions\BadValueException $e) {

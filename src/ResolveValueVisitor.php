@@ -62,6 +62,10 @@ class ResolveValueVisitor extends \PhpParser\NodeVisitorAbstract
                     // Only a destructuring pattern can have a hole: `[, $b] = ...`
                     throw new Exceptions\UnknownValueException("Not an array literal");
                 }
+                if ($item->unpack) {
+                    // A spread can append any number of entries or overwrite string keys.
+                    return;
+                }
                 try {
                     if ($item->byRef) {
                         $valRef = new ByReference($this->resolver->resolveVariable($item->value),

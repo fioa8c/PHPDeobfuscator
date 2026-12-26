@@ -34,3 +34,9 @@ echo (-1.5) ** $q;
 echo -3 ** $q;
 echo $q ** -3;
 echo -3 * $q;
+INPUT
+echo (-0.0) ** $q;
+echo 0.0 ** $q;
+OUTPUT
+echo (-0.0) ** $q;
+echo 0.0 ** $q;

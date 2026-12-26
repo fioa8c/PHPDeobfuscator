@@ -66,7 +66,16 @@ class GlobalEffects
             $this->bodies[$body->key][] = $body;
         }
         foreach ($this->pendingCalls as list($call, $caller, $order)) {
-            foreach ($this->writtenArguments($call) as $argument) {
+            $written = $this->writtenArguments($call);
+            if ($written === null) {
+                if ($caller !== null) {
+                    $caller->assigned += $caller->imports;
+                } else {
+                    $this->topWrites[self::ANY] = $order;
+                }
+                continue;
+            }
+            foreach ($written as $argument) {
                 $name = $this->baseVariable($argument)->name;
                 if (!is_string($name)) {
                     continue;
@@ -109,8 +118,8 @@ class GlobalEffects
     public function isStable(\stdClass $body, string $name): bool
     {
         return !isset($this->written[$name])
-            && ($body->topWrites[$name] ?? 0) <= $body->runsFrom
-            && ($this->lastWrites[$name] ?? 0) <= $body->position;
+            && max($body->topWrites[$name] ?? 0, $body->topWrites[self::ANY] ?? 0) <= $body->runsFrom
+            && max($this->lastWrites[$name] ?? 0, $this->lastWrites[self::ANY] ?? 0) <= $body->position;
     }
 
     /**
@@ -139,32 +148,45 @@ class GlobalEffects
      * functions whose name is not known (only the file's closures are considered).
      *
      * @param ?string $name the function name, if the call's own is an expression
-     * @return Expr[]
+     * @return Expr[]|null null when unpacking can pass an unknown reference
      */
-    public function writtenArguments(Expr $call, ?string $name = null): array
+    public function writtenArguments(Expr $call, ?string $name = null): ?array
     {
+        $mayCallBuiltin = false;
         if (!($call instanceof Expr\FuncCall)) {
             $key = $this->calledKeys($call)[0];
         } else {
+            if ($call->isFirstClassCallable()) {
+                return [];
+            }
             if ($call->name instanceof Node\Name) {
-                $name = $call->name->toString();
+                $name = Utils::resolvedFunctionName($call->name) ?? $call->name->toString();
             }
             $key = $name === null ? self::CLOSURE : $this->functionKey($name);
+            $mayCallBuiltin = $name !== null && !str_contains(ltrim($name, '\\'), '\\');
         }
         $parameters = array();
         foreach ($this->bodies[$key] ?? array() as $body) {
             array_push($parameters, ...$body->byRef);
         }
-        if (!isset($this->bodies[$key]) && !in_array($key, self::KEEPS_ARGUMENTS, true)) {
-            $parameters = self::builtinParameters($key)['byRef'];
+        if ($mayCallBuiltin && !in_array($key, self::KEEPS_ARGUMENTS, true)) {
+            array_push($parameters, ...self::builtinParameters($key)['byRef']);
         }
         $written = array();
         foreach ($parameters ? $call->args : array() as $position => $arg) {
-            if (!($arg instanceof Node\Arg) || $arg->unpack || $this->baseVariable($arg->value) === null) {
+            if (!($arg instanceof Node\Arg)) {
+                continue;
+            }
+            if ($arg->unpack) {
+                // An unpack can supply a by-reference argument from an alias
+                // stored in an array, and shifts the positions that follow it.
+                return null;
+            }
+            if ($this->baseVariable($arg->value) === null) {
                 continue;
             }
             foreach ($parameters as list($index, $parameter, $variadic)) {
-                if ($arg->name !== null ? $arg->name->name === $parameter
+                if ($arg->name !== null ? $variadic || $arg->name->name === $parameter
                     : $position === $index || ($variadic && $position > $index)) {
                     $written[] = $arg->value;
                     break;
@@ -255,8 +277,11 @@ class GlobalEffects
             return $call->name instanceof Node\Identifier
                 ? array('::' . $call->name->toLowerString()) : array(self::ANY);
         }
+        if ($call->isFirstClassCallable()) {
+            return [];
+        }
         if ($call->name instanceof Node\Name) {
-            $name = $call->name->toString();
+            $name = Utils::resolvedFunctionName($call->name) ?? $call->name->toString();
         }
         if ($name === null || strpos($name, ':') !== false) {
             return array(self::ANY);

