@@ -81,6 +81,34 @@ echo strtoupper(PHP_BINARY);
 $x = "c";
 echo strtolower(PHP_BINARY);
 INPUT
+if (strtoupper(substr(PHP_OS, 0, 3)) === "WIN") {
+    echo "windows";
+}
+$os = PHP_OS_FAMILY;
+echo strtolower($os);
+OUTPUT
+if (strtoupper(substr(PHP_OS, 0, 3)) === "WIN") {
+    echo "windows";
+}
+$os = PHP_OS_FAMILY;
+echo strtolower($os);
+INPUT
+if (PHP_VERSION_ID < 70000 || PHP_MAJOR_VERSION < 7) {
+    echo "old " . PHP_VERSION;
+}
+echo "pcre " . PCRE_VERSION . OPENSSL_VERSION_TEXT . PHP_SBINDIR;
+OUTPUT
+if (PHP_VERSION_ID < 70000 || PHP_MAJOR_VERSION < 7) {
+    echo "old " . PHP_VERSION;
+}
+echo "pcre " . PCRE_VERSION . OPENSSL_VERSION_TEXT . PHP_SBINDIR;
+INPUT
+echo "a" . DIRECTORY_SEPARATOR . "b" . PHP_EOL;
+echo PHP_INT_SIZE + 1;
+OUTPUT
+echo "a/b\n";
+echo 9;
+INPUT
 define("KEY", "abc");
 echo strrev(KEY);
 OUTPUT

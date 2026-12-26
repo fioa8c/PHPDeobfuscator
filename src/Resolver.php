@@ -954,8 +954,22 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
      */
     private function isHostConstant(string $name): bool
     {
+        // Versions of the libraries that PHP was built with (PCRE_VERSION, OPENSSL_VERSION_TEXT).
+        if (preg_match('/^(?:PCRE|LIBXML|OPENSSL|ZLIB|GD|GMP|ICONV|INTL_ICU|MB_ONIGURUMA|PGSQL_LIBPQ'
+            . '|SODIUM_LIBRARY|LIBE?XSLT)_(?:[A-Z]+_)*VERSION(?:_(?:TEXT|NUMBER|MAJOR|MINOR|STR))?$/', $name)) {
+            return true;
+        }
+        // The PHP version and system: `PHP_OS === 'WIN'` must not become `false`.
         // Path/PHP-build constants leak this machine's paths into the output.
+        // DIRECTORY_SEPARATOR, PHP_EOL and PHP_INT_* are kept: decoders and
+        // paths need them, and they are the same on any usual server.
         static $host = [
+            'PHP_OS' => true, 'PHP_OS_FAMILY' => true, 'PHP_VERSION' => true, 'PHP_VERSION_ID' => true,
+            'PHP_MAJOR_VERSION' => true, 'PHP_MINOR_VERSION' => true, 'PHP_RELEASE_VERSION' => true,
+            'PHP_EXTRA_VERSION' => true, 'PHP_ZTS' => true, 'PHP_DEBUG' => true, 'ZEND_THREAD_SAFE' => true,
+            'ZEND_DEBUG_BUILD' => true, 'PHP_MAXPATHLEN' => true, 'PHP_FD_SETSIZE' => true,
+            'PHP_SHLIB_SUFFIX' => true, 'PHP_SBINDIR' => true, 'PEAR_INSTALL_DIR' => true,
+            'PEAR_EXTENSION_DIR' => true, 'PHP_CLI_PROCESS_TITLE' => true, 'ICONV_IMPL' => true,
             'PHP_BINARY' => true, 'PHP_BINDIR' => true, '__DIR__' => true, '__FILE__' => true,
             'DEFAULT_INCLUDE_PATH' => true, 'PHP_CONFIG_FILE_PATH' => true, 'PHP_CONFIG_FILE_SCAN_DIR' => true,
             'PHP_EXTENSION_DIR' => true, 'PHP_PREFIX' => true, 'PHP_SYSCONFDIR' => true, 'PHP_LOCALSTATEDIR' => true,
