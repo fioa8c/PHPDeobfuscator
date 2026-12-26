@@ -578,9 +578,24 @@ class FuncCallReducer extends AbstractReducer
         $expr = $stmt->expr;
         if ($expr instanceof Node\Expr\Assign) {
             return $expr->var instanceof Node\Expr\Variable && is_string($expr->var->name)
-                && Utils::isSideEffectFree($expr->expr);
+                && (Utils::isSideEffectFree($expr->expr) || $this->isComputedArrayCall($expr->expr));
         }
-        return Utils::isSideEffectFree($expr);
+        return Utils::isSideEffectFree($expr) || $this->isComputedArrayCall($expr);
+    }
+
+    /** `array_push($local, ...)` whose effect the Resolver computed: it only changes a local. */
+    private function isComputedArrayCall(Node $expr): bool
+    {
+        if (!($expr instanceof Node\Expr\FuncCall) || $expr->getAttribute(AttrName::CALL_RESULT) === null
+            || !($expr->args[0]->value instanceof Node\Expr\Variable)) {
+            return false;
+        }
+        foreach ($expr->args as $arg) {
+            if (!Utils::isSideEffectFree($arg->value)) {
+                return false;
+            }
+        }
+        return true;
     }
 
 }

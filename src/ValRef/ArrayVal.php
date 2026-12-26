@@ -3,6 +3,7 @@
 namespace PHPDeobfuscator\ValRef;
 
 use PHPDeobfuscator\Exceptions\UnknownValueException;
+use PHPDeobfuscator\Utils;
 use PHPDeobfuscator\ValRef;
 
 class ArrayVal extends AbstractValRef
@@ -118,6 +119,53 @@ class ArrayVal extends AbstractValRef
         $this->shared = true;
         $this->own = [];
         return $result;
+    }
+
+    /**
+     * Run array_push() or a similar builtin on this array. Elements are moved
+     * around as they are, so they need not be known. Null if nothing was done.
+     *
+     * @param string $function one of push, pop, shift, unshift, splice
+     * @return ?ValRef what the builtin returns
+     */
+    public function modify(string $function, array $args): ?ValRef
+    {
+        $this->checkMutable();
+        if (static::class !== self::class) {
+            return null;
+        }
+        if ($function !== 'push' && $function !== 'pop') {
+            // These take time in proportion to the array.
+            $this->copied ??= new \ArrayObject([0]);
+            $this->copied[0] += count($this->backingArray) + count($args[2] ?? []);
+            if ($this->copied[0] > self::MAX_COPIED) {
+                return null;
+            }
+        }
+        $result = ('array_' . $function)($this->backingArray, ...$args);
+        // Positions have changed, and inserted or removed elements may belong
+        // to another array too: separate each one when it is fetched.
+        $this->shared = true;
+        $this->own = [];
+        if ($result instanceof ValRef) {
+            return Utils::copyValue($result) ?? UnknownValRef::$INSTANCE;
+        }
+        if (is_array($result)) {
+            $removed = new ArrayVal($result);
+            $removed->copied = $this->copied;
+            $removed->shared = true;
+            return $removed;
+        }
+        return new ScalarValue($result);
+    }
+
+    /** @return ValRef[] the elements themselves, for modify() */
+    public function getElements(): array
+    {
+        $this->checkMutable();
+        $this->shared = true;
+        $this->own = [];
+        return $this->backingArray;
     }
 
     public function isEmpty(): bool
