@@ -27,6 +27,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     private const RUNS_CODE = 'eval()';
 
     private DecodingUses $decodingUses;
+    private Barewords $barewords;
     private GlobalEffects $globalEffects;
     private int $globalReads = 0;
 
@@ -58,6 +59,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         // between calls to eval so can't reset on each traversal.
         // Maybe make an option to share certain things in eval
         $this->decodingUses = new DecodingUses();
+        $this->barewords = new Barewords();
         $this->globalEffects = new GlobalEffects();
         $this->scope = null;
         $this->newScope('global');
@@ -563,6 +565,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     public function beforeTraverse(array $nodes)
     {
         $this->decodingUses->collect($nodes);
+        $this->barewords->collect($nodes);
         $first = $nodes[0] ?? null;
         if (!($first instanceof Stmt\Expression && $first->expr->getAttribute(AttrName::INLINED_BODY))) {
             $this->globalEffects->collect($nodes); // an inlined body is a copy of a known one
@@ -938,12 +941,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                 return new ScalarValue($value);
             }
         }
-        // Otherwise the constant is either a host-app constant (ABSPATH,
-        // DB_HOST) or, far more often in obfuscated malware, a bareword the
-        // sample relies on PHP 5/7 resolving to a string of its own name -
-        // that string is the actual input to `'x' ^ Gsb9Nw` style decoders.
-        // Keeping the name-as-string fallback is what makes those decode.
-        return new ScalarValue($name);
+        if (!defined($bare) && $this->barewords->isText($bare)) {
+            return new ScalarValue($bare);
+        }
+        return null; // defined by the application, or by PHP on the host
     }
 
     /**
@@ -953,8 +954,22 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
      */
     private function isHostConstant(string $name): bool
     {
+        // Versions of the libraries that PHP was built with (PCRE_VERSION, OPENSSL_VERSION_TEXT).
+        if (preg_match('/^(?:PCRE|LIBXML|OPENSSL|ZLIB|GD|GMP|ICONV|INTL_ICU|MB_ONIGURUMA|PGSQL_LIBPQ'
+            . '|SODIUM_LIBRARY|LIBE?XSLT)_(?:[A-Z]+_)*VERSION(?:_(?:TEXT|NUMBER|MAJOR|MINOR|STR))?$/', $name)) {
+            return true;
+        }
+        // The PHP version and system: `PHP_OS === 'WIN'` must not become `false`.
         // Path/PHP-build constants leak this machine's paths into the output.
+        // DIRECTORY_SEPARATOR, PHP_EOL and PHP_INT_* are kept: decoders and
+        // paths need them, and they are the same on any usual server.
         static $host = [
+            'PHP_OS' => true, 'PHP_OS_FAMILY' => true, 'PHP_VERSION' => true, 'PHP_VERSION_ID' => true,
+            'PHP_MAJOR_VERSION' => true, 'PHP_MINOR_VERSION' => true, 'PHP_RELEASE_VERSION' => true,
+            'PHP_EXTRA_VERSION' => true, 'PHP_ZTS' => true, 'PHP_DEBUG' => true, 'ZEND_THREAD_SAFE' => true,
+            'ZEND_DEBUG_BUILD' => true, 'PHP_MAXPATHLEN' => true, 'PHP_FD_SETSIZE' => true,
+            'PHP_SHLIB_SUFFIX' => true, 'PHP_SBINDIR' => true, 'PEAR_INSTALL_DIR' => true,
+            'PEAR_EXTENSION_DIR' => true, 'PHP_CLI_PROCESS_TITLE' => true, 'ICONV_IMPL' => true,
             'PHP_BINARY' => true, 'PHP_BINDIR' => true, '__DIR__' => true, '__FILE__' => true,
             'DEFAULT_INCLUDE_PATH' => true, 'PHP_CONFIG_FILE_PATH' => true, 'PHP_CONFIG_FILE_SCAN_DIR' => true,
             'PHP_EXTENSION_DIR' => true, 'PHP_PREFIX' => true, 'PHP_SYSCONFDIR' => true, 'PHP_LOCALSTATEDIR' => true,
@@ -1081,11 +1096,15 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         if ($nameRef === null || $nameRef->isMutable()) {
             return;
         }
+        $constName = $nameRef->getValue();
+        if (!is_string($constName)) {
+            return;
+        }
+        $this->barewords->addDefined($constName);
         $valRef = $this->resolveValue($value);
         if ($valRef === null || $valRef->isMutable() || !($valRef instanceof ScalarValue)) {
             return;
         }
-        $constName = $nameRef->getValue();
         if (array_key_exists($constName, $this->constants)) {
             return; // PHP won't override existing constants
         }
