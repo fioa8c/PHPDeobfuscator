@@ -48,4 +48,6 @@ class AttrName
     const FUNCTION_CONTEXT = 'functionContext';
     /** Absolute function name, or null when an unqualified call may fall back to global. */
     const RESOLVED_FUNCTION = 'resolvedFunction';
+    /** This constant cannot be resolved from its spelling alone. */
+    const CONSTANT_CONTEXT = 'constantContext';
 }

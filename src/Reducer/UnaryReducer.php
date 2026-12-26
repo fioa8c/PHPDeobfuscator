@@ -24,6 +24,29 @@ class UnaryReducer extends AbstractReducer
         return Utils::scalarToNode(-Utils::getOperandValue($node->expr));
     }
 
+    public function reduceUnaryPlus(Expr\UnaryPlus $node)
+    {
+        $value = Utils::getFoldableOperandValue($node->expr);
+        if (is_string($value) && !is_numeric($value)) {
+            return null; // A leading numeric substring can raise a warning.
+        }
+        return Utils::scalarToNode(+$value);
+    }
+
+    public function reduceBooleanNot(Expr\BooleanNot $node)
+    {
+        return Utils::scalarToNode(!Utils::getFoldableOperandValue($node->expr));
+    }
+
+    public function reduceBitwiseNot(Expr\BitwiseNot $node)
+    {
+        $value = Utils::getFoldableOperandValue($node->expr);
+        if (is_float($value) && (float) (int) $value !== $value) {
+            return null; // A lossy implicit conversion to int emits a diagnostic.
+        }
+        return Utils::scalarToNode(~$value);
+    }
+
     public function reduceBoolCast(Cast\Bool_ $node)
     {
         $val = Utils::getOperandValue($node->expr);

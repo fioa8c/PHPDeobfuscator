@@ -1,0 +1,102 @@
+INPUT
+echo base64_decode('Zm9v' ?: 'YmFy');
+echo '0' ?: 'fallback', 0 ?: 42, null ?: false;
+echo "chosen" ?: ($sideEffect = "unreachable");
+echo count([] ?: ['fallback']);
+OUTPUT
+echo "foo";
+echo "fallback", 42, false;
+echo "chosen";
+echo 1;
+INPUT
+echo +' 42 ', +'2.5', +true, +null;
+OUTPUT
+echo 42, 2.5, 1, 0;
+INPUT
+echo !'0', !'00', ![], ![0], !null;
+OUTPUT
+echo true, false, true, false, true;
+INPUT
+echo ~0, ~3.0, bin2hex(~"\x00\xffA");
+OUTPUT
+echo -1, -4, "ff00be";
+INPUT
+echo +'3 apples', +'text', ~2.5, ~true;
+echo +$unknown, !$unknown, ~$unknown, $unknown ?: "fallback";
+OUTPUT
+echo +'3 apples', +'text', ~2.5, ~true;
+echo +$unknown, !$unknown, ~$unknown, $unknown ?: "fallback";
+INPUT
+function tick() {
+    echo "tick";
+    return 1;
+}
+echo tick() ?: "fallback", +tick(), !tick(), ~tick();
+echo "" ?: tick();
+OUTPUT
+function tick()
+{
+    echo "tick";
+    return 1;
+}
+echo tick() ?: "fallback", +tick(), !tick(), ~tick();
+echo "" ?: tick();
+INPUT
+$values = [1 => 1];
+$text = "ab";
+echo +$values[1], !$text[0];
+var_dump(![1.5 => 1], !$values[1.5], +$text[20], ~$text[true], $text[20] ?: "fallback");
+OUTPUT
+$values = [1 => 1];
+$text = "ab";
+echo 1, false;
+var_dump(![1.5 => 1], !$values[1.5], +$text[20], ~$text[true], $text[20] ?: "fallback");
+INPUT
+$entry = "before";
+$values = [&$entry];
+$result = $values ?: [];
+$entry = "after";
+echo $result[0];
+OUTPUT
+$entry = "before";
+$values = [&$entry];
+$result = $values ?: [];
+$entry = "after";
+echo $result[0];
+INPUT
+namespace Demo;
+const E_ERROR = 5;
+$limit = E_ERROR;
+var_dump(+$limit, ~E_ERROR, E_ERROR ?: 9, !false, +\E_ERROR);
+OUTPUT
+namespace Demo;
+
+const E_ERROR = 5;
+$limit = E_ERROR;
+var_dump(+$limit, ~E_ERROR, E_ERROR ?: 9, true, 1);
+INPUT
+namespace Options {
+    const LIMIT = 5;
+}
+namespace {
+    use const Options\LIMIT as E_ERROR;
+    $limit = E_ERROR;
+    var_dump(+$limit, ~E_ERROR, E_ERROR ?: 9);
+}
+namespace Demo {
+    use const Options\LIMIT as false;
+    var_dump(!false, false ?: 9, !\false);
+}
+OUTPUT
+namespace Options {
+    const LIMIT = 5;
+}
+namespace {
+    use const Options\LIMIT as E_ERROR;
+    $limit = E_ERROR;
+    var_dump(+$limit, ~E_ERROR, E_ERROR ?: 9);
+}
+namespace Demo {
+    use const Options\LIMIT as false;
+    var_dump(!false, false ?: 9, true);
+}

@@ -8,8 +8,8 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeVisitor\NameResolver;
 
 /**
- * Resolves direct call names without changing their spelling, and registers
- * top-level functions that can be inlined before their declaration.
+ * Resolves direct call names and identifies context-dependent constant names
+ * without changing their spelling. Registers functions before their declaration.
  */
 class UserFunctionPrepass extends NameResolver
 {
@@ -37,7 +37,8 @@ class UserFunctionPrepass extends NameResolver
             $this->hasImports = true;
         }
         if ($node instanceof Stmt\Namespace_ || $node instanceof Stmt\Use_
-            || $node instanceof Stmt\GroupUse || $node instanceof Expr\FuncCall) {
+            || $node instanceof Stmt\GroupUse || $node instanceof Expr\FuncCall
+            || $node instanceof Expr\ConstFetch) {
             parent::enterNode($node);
         }
 
@@ -71,7 +72,17 @@ class UserFunctionPrepass extends NameResolver
     protected function resolveName(Node\Name $name, int $type): Node\Name
     {
         $resolved = $this->getNameContext()->getResolvedName($name, $type);
-        $name->setAttribute(AttrName::RESOLVED_FUNCTION, $resolved === null ? null : $resolved->toLowerString());
+        if ($type === Stmt\Use_::TYPE_CONSTANT) {
+            if ($resolved === null) {
+                // With no alias, the literal names fall back to the builtins.
+                $needsContext = !in_array($name->toLowerString(), ['null', 'true', 'false'], true);
+            } else {
+                $needsContext = $resolved->toString() !== $name->toString();
+            }
+            $name->setAttribute(AttrName::CONSTANT_CONTEXT, $needsContext);
+        } else {
+            $name->setAttribute(AttrName::RESOLVED_FUNCTION, $resolved === null ? null : $resolved->toLowerString());
+        }
         return $name;
     }
 

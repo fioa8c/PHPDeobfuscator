@@ -7,6 +7,7 @@ use League\Flysystem\PathTraversalDetected;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Scalar;
+use PhpParser\NodeFinder;
 
 use PHPDeobfuscator\ValRef\ArrayVal;
 use PHPDeobfuscator\ValRef\ByReference;
@@ -145,6 +146,41 @@ class Utils
         $value = self::getValue($node);
         if (is_object($value)) {
             throw new Exceptions\UnknownValueException("Object operand");
+        }
+        return $value;
+    }
+
+    /** Read a known operand whose evaluation can be removed from the output. */
+    public static function getFoldableOperandValue(Expr $expr)
+    {
+        if (!self::isSideEffectFree($expr)) {
+            throw new Exceptions\UnknownValueException("Operand may have side effects");
+        }
+        $value = self::getOperandValue($expr);
+        $unsafeAccess = (new NodeFinder())->findFirst($expr, static function (Node $node): bool {
+            if ($node instanceof Expr\ArrayItem && $node->key !== null) {
+                $key = self::getOperandValue($node->key);
+                return is_float($key) && (float) (int) $key !== $key;
+            }
+            if ($node instanceof Expr\ArrayDimFetch) {
+                if ($node->dim === null) {
+                    return true;
+                }
+                $key = self::getOperandValue($node->dim);
+                if (!is_int($key) && !is_string($key)) {
+                    return true; // PHP can diagnose an implicit offset cast.
+                }
+                $base = self::getValueRef($node->var);
+                if ($base instanceof ArrayVal) {
+                    return $base->arrayFetch($key) === null;
+                }
+                $baseValue = $base->getValue();
+                return !is_string($baseValue) || !isset($baseValue[$key]);
+            }
+            return false;
+        });
+        if ($unsafeAccess !== null) {
+            throw new Exceptions\UnknownValueException("Operand may emit an offset diagnostic");
         }
         return $value;
     }

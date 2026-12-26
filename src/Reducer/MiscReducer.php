@@ -36,7 +36,20 @@ class MiscReducer extends AbstractReducer
 
     public function reduceTernary(Node\Expr\Ternary $node)
     {
-        return Utils::scalarToNode(Utils::getValue($node->cond) ? Utils::getValue($node->if) : Utils::getValue($node->else));
+        if ($node->if !== null) {
+            return Utils::scalarToNode(Utils::getValue($node->cond) ? Utils::getValue($node->if) : Utils::getValue($node->else));
+        }
+        $selected = $node->cond;
+        $value = Utils::getFoldableOperandValue($selected);
+        if (!$value) {
+            $selected = $node->else;
+            $value = Utils::getFoldableOperandValue($selected);
+        }
+        // Rebuilding an array from its values can strip element references.
+        if (is_array($value)) {
+            return $selected instanceof Node\Expr\Array_ ? $selected : null;
+        }
+        return Utils::scalarToNode($value);
     }
 
     public function reduceEcho(Node\Stmt\Echo_ $node)

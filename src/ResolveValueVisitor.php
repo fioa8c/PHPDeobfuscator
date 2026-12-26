@@ -53,8 +53,9 @@ class ResolveValueVisitor extends \PhpParser\NodeVisitorAbstract
         }
         $value = null;
         if ($expr instanceof Expr\ConstFetch) {
-            $name = $expr->name->toString();
-            $value = $this->getConstant($name);
+            if (!$expr->name->getAttribute(AttrName::CONSTANT_CONTEXT)) {
+                $value = $this->getConstant($expr->name->toString());
+            }
         } elseif ($expr instanceof Expr\Array_) {
             $valArray = array();
             foreach ($expr->items as $item) {
