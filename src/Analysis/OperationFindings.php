@@ -174,7 +174,7 @@ final class OperationFindings extends NodeVisitorAbstract
             return;
         }
 
-        if (isset(self::OPERATIONS[$target])) {
+        if ($target !== null && isset(self::OPERATIONS[$target])) {
             $handle = $name === null ? [] : ($this->handles[$name] ?? []);
             $this->facts[] = $this->operation($target, $args, $handle)
                 + ['line' => $call->getStartLine(), 'target' => $target, 'inferred' => $inferred];

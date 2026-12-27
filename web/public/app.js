@@ -355,6 +355,7 @@ function renderBehavior(group, lineCounts) {
 function renderResult(result) {
     decoded = result.code;
     const lineCounts = renderComparison(source.value, decoded, result.changes ?? []);
+    copy.disabled = Boolean(result.codeTruncated);
     const ordered = [...result.alerts].sort((a, b) => describe(b).priority - describe(a).priority);
     alerts.replaceChildren(...ordered.map(finding => renderAlert(finding, lineCounts)));
     alertCount.textContent = groupCount(result.alertCount, ordered.length);
@@ -370,7 +371,9 @@ function renderResult(result) {
     callPanel.hidden = result.calls.length === 0;
     callCount.textContent = groupCount(result.callCount, result.calls.length);
     calls.replaceChildren(...result.calls.map(group => renderGroup(group, lineCounts, '', group.target)));
-    if (result.alertCount === 0) {
+    if (result.inspectionSkipped) {
+        riskStatus.textContent = 'A inspeção de riscos foi omitida porque o código excedeu o limite de análise.';
+    } else if (result.alertCount === 0) {
         riskStatus.textContent = result.limitedLocations
             ? 'A análise do código decodificado teve cobertura limitada.'
             : 'Nenhum alerta identificado pelas regras estáticas.';
@@ -382,7 +385,7 @@ function renderResult(result) {
         riskStatus.hidden = messages.length === 0;
     }
     showProgress('done');
-    setStatus('Análise concluída.');
+    setStatus(result.codeTruncated ? 'Prévia parcial do código decodificado.' : 'Análise concluída.');
 }
 
 async function* readEvents(stream) {

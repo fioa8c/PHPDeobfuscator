@@ -7,6 +7,10 @@ use PHPDeobfuscator\Analysis\CallFindings;
 require dirname(__DIR__) . '/vendor/autoload.php';
 require __DIR__ . '/report.php';
 
+const MAX_PREVIEW_BYTES = 1024 * 1024;
+const MAX_PREVIEW_LINES = 20000;
+const MAX_INSPECT_SOURCE_BYTES = 256 * 1024;
+
 function analyzeSource(string $source, callable $emit): void
 {
     try {
@@ -22,23 +26,34 @@ function analyzeSource(string $source, callable $emit): void
             }
         );
 
-        if (strlen($code) > 1024 * 1024 || substr_count($code, "\n") > 20000) {
-            $emit(['error' => 'output_limit']);
-            return;
-        }
-
-        $emit(['stage' => 'inspect']);
+        $outputBytes = strlen($code);
+        $outputLines = substr_count($code, "\n") + 1;
+        $codeTruncated = $outputBytes > MAX_PREVIEW_BYTES || $outputLines > MAX_PREVIEW_LINES;
+        // Reporting reparses both views. Keep the decoded preview when either view is too large.
+        $inspectionSkipped = $codeTruncated || strlen($source) > MAX_INSPECT_SOURCE_BYTES;
         $alerts = [];
         $calls = [];
         $behaviors = [];
-        $readable = new ReadableCode($code);
-        $limitedLocations = inspectView($code, $tree, 'decoded', $alerts, $calls, $behaviors, $readable);
-        $limitedLocations = inspectView($source, null, 'original', $alerts, $calls, $behaviors) || $limitedLocations;
-        $preview = $readable->render();
-        if (strlen($preview['code']) <= 1024 * 1024) {
-            $code = $preview['code'];
-        } else {
-            $preview['changes'] = [];
+        $changes = [];
+        $limitedLocations = $inspectionSkipped;
+        if (!$inspectionSkipped) {
+            $emit(['stage' => 'inspect']);
+            $readable = new ReadableCode($code);
+            $limitedLocations = inspectView($code, $tree, 'decoded', $alerts, $calls, $behaviors, $readable);
+            $limitedLocations = inspectView($source, null, 'original', $alerts, $calls, $behaviors) || $limitedLocations;
+            $preview = $readable->render();
+            if (strlen($preview['code']) <= MAX_PREVIEW_BYTES && substr_count($preview['code'], "\n") < MAX_PREVIEW_LINES) {
+                $code = $preview['code'];
+                $changes = $preview['changes'];
+            }
+        }
+        if ($codeTruncated) {
+            $code = substr($code, 0, MAX_PREVIEW_BYTES);
+            $lines = explode("\n", $code, MAX_PREVIEW_LINES + 1);
+            if (count($lines) > MAX_PREVIEW_LINES) {
+                array_pop($lines);
+                $code = implode("\n", $lines);
+            }
         }
 
         $context = array_filter($behaviors, static fn(array $group): bool =>
@@ -48,7 +63,7 @@ function analyzeSource(string $source, callable $emit): void
         $emit([
             'result' => [
                 'code' => $code,
-                'changes' => $preview['changes'],
+                'changes' => $changes,
                 'alerts' => reportGroups($alerts),
                 'calls' => reportGroups($calls),
                 'callCount' => count($calls),
@@ -58,6 +73,8 @@ function analyzeSource(string $source, callable $emit): void
                 'contextCount' => count($context),
                 'alertCount' => count($alerts),
                 'limitedLocations' => $limitedLocations,
+                'codeTruncated' => $codeTruncated,
+                'inspectionSkipped' => $inspectionSkipped,
             ],
         ]);
     } catch (PhpParser\Error $error) {

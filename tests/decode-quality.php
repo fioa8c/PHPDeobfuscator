@@ -1,7 +1,7 @@
 <?php
 
 // Run the web worker on synthetic inputs and inspect its output as text.
-function webDecode(string $code): string
+function webAnalysis(string $code): array
 {
     $process = proc_open(
         [PHP_BINARY, __DIR__ . '/../web/worker.php'],
@@ -9,17 +9,22 @@ function webDecode(string $code): string
         $pipes
     );
     if (!is_resource($process)) {
-        return '';
+        return [];
     }
     fwrite($pipes[0], "<?php\n" . $code);
     fclose($pipes[0]);
-    $result = '';
+    $result = [];
     while (($line = fgets($pipes[1])) !== false) {
         $event = json_decode($line, true);
-        $result = $event['result']['code'] ?? $result;
+        $result = $event['result'] ?? $result;
     }
     fclose($pipes[1]);
-    return proc_close($process) === 0 ? $result : '';
+    return proc_close($process) === 0 ? $result : [];
+}
+
+function webDecode(string $code): string
+{
+    return webAnalysis($code)['code'] ?? '';
 }
 
 $marker = 'phpry-bench-alpha';
@@ -75,5 +80,19 @@ $checks['decode quality / nonterminating loop remains opaque'] = str_contains(
     webDecode('function repeat() { while (true) {} return "opaque"; } echo repeat();'),
     'echo repeat();'
 );
+
+$expanded = webAnalysis('echo str_repeat("x", 1100000);');
+$checks['decode quality / expanded output returns a bounded preview'] =
+    ($expanded['codeTruncated'] ?? false) && ($expanded['inspectionSkipped'] ?? false)
+    && strlen($expanded['code']) === 1024 * 1024 && str_contains($expanded['code'], str_repeat('x', 128));
+
+$manyLines = webAnalysis(str_repeat('echo 0;', 21000));
+$checks['decode quality / decoded preview respects the line limit'] =
+    ($manyLines['codeTruncated'] ?? false) && substr_count($manyLines['code'], "\n") === 19999;
+
+$largeSource = webAnalysis(str_repeat(' ', 256 * 1024) . 'echo strrev("yrp");');
+$checks['decode quality / large source retains decoded output without inspection'] =
+    ($largeSource['inspectionSkipped'] ?? false) && ($largeSource['codeTruncated'] ?? true) === false
+    && preg_match('/echo\s+([\'\"])pry\1\s*;/', $largeSource['code']) === 1 && $largeSource['alerts'] === [];
 
 return $checks;
