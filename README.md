@@ -279,3 +279,28 @@ php test.php
 ```
 
 The runner discovers every `tests/*.txt` fixture file and prints `pass`/`failed` per `INPUT`/`OUTPUT` block.
+
+## Release checklist
+
+Use `v0.1.1` as an example and substitute the version you plan to release.
+
+1. **Tag the tested commit.** With the intended `master` commit checked out and CI green, create and push the tag. The push triggers the Packagist webhook.
+
+   ```sh
+   git tag -a v0.1.1 -m "PHPry v0.1.1"
+   git push origin refs/tags/v0.1.1
+   ```
+
+2. **Publish the GitHub release** from that tag.
+
+   ```sh
+   gh release create v0.1.1 --repo fioa8c/PHPry --verify-tag --title "PHPry v0.1.1" --generate-notes
+   ```
+
+3. **Confirm Packagist indexed the tag.** Check that the new version appears on the [PHPry package page](https://packagist.org/packages/fioa8c/phpry). If it is missing, check the latest push delivery in the [repository webhook settings](https://github.com/fioa8c/PHPry/settings/hooks).
+4. **Verify the install.** In an empty directory, install the exact version and check that Composer reports the expected version and source commit.
+
+   ```sh
+   composer require fioa8c/phpry:0.1.1
+   composer show fioa8c/phpry
+   ```
