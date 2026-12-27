@@ -6,6 +6,7 @@ use PhpParser\Node;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Expr;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
 
 use PHPDeobfuscator\ValRef\ArrayVal;
 use PHPDeobfuscator\ValRef\ByReference;
@@ -25,6 +26,8 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
      * an eval late in it also changes what the next iteration sees.
      */
     private const RUNS_CODE = 'eval()';
+    private const DEFINES_CONSTANT = 'define()';
+    private const BINDS_REFERENCE = '=&';
 
     private DecodingUses $decodingUses;
     private Barewords $barewords;
@@ -48,6 +51,11 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
      */
     private array $switchMutatedStack = [];
 
+    /** @var \WeakMap<Expr, Expr|false> operand to its conditional, or false while skipping it */
+    private \WeakMap $conditionalOperands;
+    /** @var \WeakMap<Expr, array{?array, ?array}> variables written and bound to references */
+    private \WeakMap $conditionalWrites;
+
     /** @var array<string, \PhpParser\Node\Stmt\Function_> */
     private array $userFunctions = [];
     /** Bumped on every registerUserFunction(); lets callers invalidate memoized inlining results. */
@@ -61,6 +69,8 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         $this->decodingUses = new DecodingUses();
         $this->barewords = new Barewords();
         $this->globalEffects = new GlobalEffects();
+        $this->conditionalOperands = new \WeakMap();
+        $this->conditionalWrites = new \WeakMap();
         $this->scope = null;
         $this->newScope('global');
         $this->scope->setSuperGlobal('GLOBALS', new GlobalVarArray($this));
@@ -79,6 +89,15 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
 
     public function enterNode(Node $node)
     {
+        $conditional = $this->conditionalOperands[$node] ?? null;
+        if ($conditional !== null) {
+            unset($this->conditionalOperands[$node]);
+            if ($this->skipConditionalOperand($conditional, $node)) {
+                $this->conditionalOperands[$node] = false;
+                return NodeTraverser::DONT_TRAVERSE_CURRENT_AND_CHILDREN;
+            }
+        }
+
         $mutableContext = $node->getAttribute('enterMutableContext');
         if ($mutableContext !== null) {
             // true => mark every variable mutable; an array => only those names.
@@ -113,11 +132,25 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             }
         }
         // Transform AssignOp into the longer form BinaryOp
-        if ($node instanceof Expr\AssignOp) {
+        if ($node instanceof Expr\AssignOp\Coalesce) {
+            // Keep the single evaluation of the target, including its offset.
+            $this->conditionalOperands[$node->expr] = $node;
+        } elseif ($node instanceof Expr\AssignOp) {
             $op = str_replace('AssignOp', 'BinaryOp', get_class($node));
             $binOp = new $op($node->var, $node->expr);
             $binOp->setAttribute(AttrName::SELF_ASSIGN, true);
             return new Expr\Assign($node->var, $binOp);
+        }
+
+        if ($node instanceof Expr\Ternary) {
+            if ($node->if !== null) {
+                $this->conditionalOperands[$node->if] = $node;
+            }
+            $this->conditionalOperands[$node->else] = $node;
+        } elseif ($node instanceof Expr\BinaryOp\BooleanAnd || $node instanceof Expr\BinaryOp\BooleanOr
+            || $node instanceof Expr\BinaryOp\LogicalAnd || $node instanceof Expr\BinaryOp\LogicalOr
+            || $node instanceof Expr\BinaryOp\Coalesce) {
+            $this->conditionalOperands[$node->right] = $node;
         }
 
         $pattern = $node instanceof Expr\Assign ? $node->var
@@ -187,6 +220,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
 
     public function leaveNode(Node $node)
     {
+        if (($this->conditionalOperands[$node] ?? null) === false) {
+            unset($this->conditionalOperands[$node]);
+            return null;
+        }
         $retNode = null;
         $this->updateNameScope($node, false);
         if ($this->changesScope($node)) {
@@ -209,7 +246,112 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             // their value (null => unanalysable => mark every variable mutable).
             $this->setCurrentVarsMutable($this->branchMutatedNames($node));
         }
+        if (isset($this->conditionalWrites[$node])) {
+            [$names, $aliases] = $this->conditionalWrites[$node];
+            unset($this->conditionalWrites[$node]);
+            $this->forgetConditionalWrites($names, $aliases);
+        }
         return $retNode;
+    }
+
+    private function skipConditionalOperand(Expr $conditional, Expr $operand): bool
+    {
+        // The condition/left operand is already visited. An unreachable arm
+        // must have no effect on tracking, even if its contents are known.
+        $test = match (true) {
+            $conditional instanceof Expr\Ternary => $conditional->cond,
+            $conditional instanceof Expr\AssignOp\Coalesce => $conditional->var,
+            default => $conditional->left,
+        };
+        try {
+            $value = Utils::getOperandValue($test);
+            $runs = match (true) {
+                $conditional instanceof Expr\Ternary => (bool) $value === ($operand === $conditional->if),
+                $conditional instanceof Expr\BinaryOp\Coalesce,
+                $conditional instanceof Expr\AssignOp\Coalesce => $value === null,
+                $conditional instanceof Expr\BinaryOp\BooleanAnd,
+                $conditional instanceof Expr\BinaryOp\LogicalAnd => (bool) $value,
+                default => !$value, // boolean or logical OR
+            };
+            if (!$runs) {
+                return true;
+            }
+        } catch (Exceptions\BadValueException $e) {
+            // This operand may run.
+        }
+
+        // Preserve a possibly executed write in the source without treating
+        // it as an assignment in the other arm or as a known value afterward.
+        $names = [];
+        $known = $this->collectMutations($operand, $names);
+        if ($known && !$names) {
+            return false;
+        }
+        $aliases = (!$known || in_array(self::BINDS_REFERENCE, $names, true))
+            ? $this->conditionalAliases($operand)
+            : [];
+        [$previous, $previousAliases] = $this->conditionalWrites[$conditional] ?? [[], []];
+        $this->conditionalWrites[$conditional] = [
+            $known && $previous !== null ? array_merge($previous, $names) : null,
+            $aliases !== null && $previousAliases !== null ? array_merge($previousAliases, $aliases) : null,
+        ];
+        return true;
+    }
+
+    /** Names that may be bound to each other, or null for a dynamic reference target. */
+    private function conditionalAliases(Expr $operand): ?array
+    {
+        $aliases = [];
+        $bindings = (new NodeFinder())->find($operand, static function (Node $node): bool {
+            return $node instanceof Expr\AssignRef || ($node instanceof Expr\ArrayItem && $node->byRef);
+        });
+        foreach ($bindings as $binding) {
+            $source = $binding instanceof Expr\AssignRef ? $binding->expr : $binding->value;
+            if (!$this->collectAssignTarget($source, $aliases)
+                || ($binding instanceof Expr\AssignRef && !$this->collectAssignTarget($binding->var, $aliases))) {
+                return null;
+            }
+        }
+        return $aliases;
+    }
+
+    private function forgetConditionalWrites(?array $names, ?array $aliases): void
+    {
+        $containerWrite = false;
+        foreach ($names ?? [] as $name) {
+            $value = $this->scope->getVariable($name);
+            try {
+                if ($value instanceof ByReference) {
+                    $value = $value->getTarget();
+                }
+            } catch (Exceptions\BadValueException $e) {
+                continue;
+            }
+            if ($value instanceof ArrayVal || $value instanceof ValRef\ObjectVal) {
+                // A write through a container can change another variable
+                // through a reference stored in one of its elements.
+                $containerWrite = true;
+                break;
+            }
+        }
+        $this->setCurrentVarsMutable($names);
+        if ($containerWrite) {
+            $this->setCurrentVarsMutable();
+        }
+
+        // Later assignments cannot make these values known: a write to
+        // either of the possible aliases may still change the other one.
+        foreach ($aliases ?? array_keys($this->scope->getVariables()) as $name) {
+            $scope = $this->scope;
+            if ($name === 'GLOBALS') {
+                $scope = $this->getGlobalScope();
+                foreach ($scope->getVariables() as $key => $value) {
+                    $scope->setVariable($key, new ByReference(UnknownVarRef::$ANY, $scope));
+                }
+                continue;
+            }
+            $scope->setVariable($name, new ByReference(UnknownVarRef::$ANY, $scope));
+        }
     }
 
     /** Scope/value bookkeeping for a node on the way out; may return a replacement node. */
@@ -234,6 +376,17 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         }
         if ($node instanceof Expr\AssignRef) {
             $this->onAssignRef($node);
+        }
+        if ($node instanceof Expr\AssignOp\Coalesce) {
+            try {
+                $existing = Utils::getOperandValue($node->var);
+                if ($existing === null) {
+                    $this->onAssign(new Expr\Assign($node->var, $node->expr));
+                }
+            } catch (Exceptions\BadValueException $e) {
+                // An unknown target may be assigned, even if the RHS is known.
+                $this->assign($this->resolveVariable($node->var), null);
+            }
         }
         if (($node instanceof Expr\PreInc || $node instanceof Expr\PreDec
                 || $node instanceof Expr\PostInc || $node instanceof Expr\PostDec)
@@ -346,7 +499,11 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         if ($call instanceof Expr\FuncCall && $call->name instanceof Expr) {
             $callee = $this->functionName($this->resolveValue($call->name));
         }
-        foreach ($this->globalEffects->writtenArguments($call, $callee) as $argument) {
+        $written = $this->globalEffects->writtenArguments($call, $callee);
+        if ($written === null) {
+            $this->setCurrentVarsMutable();
+        }
+        foreach ($written ?? [] as $argument) {
             try {
                 $this->assign($this->resolveVariable($argument), null);
             } catch (Exceptions\BadValueException $e) {
@@ -362,9 +519,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
      */
     private function modifyArray(Expr\FuncCall $call): bool
     {
-        if ($call->getAttribute(AttrName::STATEMENT_CALL) !== true || !($call->name instanceof Node\Name)
-            || !preg_match('/^array_(push|pop|shift|unshift|splice)$/D', $call->name->toLowerString(), $match)
-            || $this->getUserFunction($match[0]) !== null) {
+        $name = $call->name instanceof Node\Name ? Utils::resolvedFunctionName($call->name) : null;
+        if ($call->getAttribute(AttrName::STATEMENT_CALL) !== true || $name === null
+            || !preg_match('/^array_(push|pop|shift|unshift|splice)$/D', $name, $match)
+            || $this->getUserFunction($name) !== null || !Utils::hasPositionalArguments($call)) {
             return false;
         }
         $body = $this->scope->getFunction();
@@ -376,9 +534,6 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         $function = $match[1];
         $args = array();
         foreach ($call->args as $position => $arg) {
-            if (!($arg instanceof Node\Arg) || $arg->unpack || $arg->name !== null) {
-                return false;
-            }
             if ($position > 0) {
                 $val = $this->resolveValue($arg->value);
                 $args[] = $val === null || $val->isMutable() ? UnknownValRef::$INSTANCE
@@ -665,6 +820,9 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
 
     private function collectMutationsUncached(Node $node, array &$names): bool
     {
+        if ($node instanceof Expr\AssignRef || ($node instanceof Expr\ArrayItem && $node->byRef)) {
+            $names[] = self::BINDS_REFERENCE;
+        }
         if ($node instanceof Expr\Closure) {
             foreach ($node->uses as $use) {
                 if ($use->byRef && is_string($use->var->name)) {
@@ -731,7 +889,11 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
                 // Not visited yet when looking ahead: use the variable itself.
                 $callee = $this->functionName($this->scope->getVariable($node->name->name));
             }
-            foreach ($this->globalEffects->writtenArguments($node, $callee) as $argument) {
+            $written = $this->globalEffects->writtenArguments($node, $callee);
+            if ($written === null) {
+                return false;
+            }
+            foreach ($written as $argument) {
                 if (!$this->collectAssignTarget($argument, $names)) {
                     return false;
                 }
@@ -743,8 +905,14 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             }
             // Falls through to the arguments.
         }
-        if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {
-            $fn = strtolower($node->name->toString());
+        if ($node instanceof Expr\FuncCall) {
+            $fn = $node->name instanceof Node\Name
+                ? Utils::resolvedFunctionName($node->name) ?? $node->name->toLowerString()
+                : strtolower($callee ?? '');
+            if ($fn === 'define') {
+                // A conditional definition must not enter the constant table.
+                $names[] = self::DEFINES_CONSTANT;
+            }
             // These create arbitrary locals from runtime data we cannot see.
             if ($fn === 'extract'
                 || (($fn === 'parse_str' || $fn === 'mb_parse_str') && count($node->args) < 2)) {
@@ -1058,9 +1226,15 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
 
     private function onFuncCall(Expr\FuncCall $expr)
     {
+        if ($expr->isFirstClassCallable()) {
+            return;
+        }
         $name = null;
+        $resolved = true;
         if ($expr->name instanceof Node\Name) {
-            $name = $expr->name->toString();
+            $absoluteName = Utils::resolvedFunctionName($expr->name);
+            $resolved = $absoluteName !== null;
+            $name = $absoluteName ?? $expr->name->toLowerString();
         } else {
             $nameRef = $this->resolveValue($expr->name);
             if ($nameRef !== null && !$nameRef->isMutable()) {
@@ -1083,7 +1257,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             $this->setCurrentVarsMutable();
             break;
         case 'define':
-            if ($argCount >= 2) {
+            if ($resolved && $argCount >= 2 && Utils::hasPositionalArguments($expr)) {
                 $this->onDefine($expr->args[0]->value, $expr->args[1]->value);
             }
             break;

@@ -121,6 +121,7 @@ class DeadCodeEliminator
         $kept = [];
         foreach ($stmts as $s) {
             if ($s instanceof Stmt\Function_
+                && !$s->getAttribute(AttrName::FUNCTION_CONTEXT)
                 && !isset($used[strtolower($s->name->toString())])
                 && $this->isRemovablePureFunction($s, $purity)) {
                 $changed = true;
@@ -159,7 +160,7 @@ class DeadCodeEliminator
             return;
         }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {
-            $used[strtolower(ltrim($node->name->toString(), '\\'))] = true;
+            $used[Utils::resolvedFunctionName($node->name) ?? $node->name->toLowerString()] = true;
         }
         if ($node instanceof Node\Scalar\String_) {
             $used[strtolower(ltrim($node->value, '\\'))] = true;

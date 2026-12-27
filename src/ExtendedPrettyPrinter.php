@@ -38,6 +38,9 @@ class ExtendedPrettyPrinter extends Standard
 
     private function isNegativeNumber(Node $node): bool
     {
+        if ($node instanceof Scalar\DNumber && $node->value === 0.0) {
+            return fdiv(1.0, $node->value) < 0;
+        }
         return ($node instanceof Scalar\LNumber || $node instanceof Scalar\DNumber) && $node->value < 0;
     }
 

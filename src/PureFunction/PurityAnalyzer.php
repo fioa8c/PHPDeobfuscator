@@ -6,6 +6,7 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
 use PHPDeobfuscator\Resolver;
+use PHPDeobfuscator\Utils;
 
 /**
  * Decides whether a user-defined function is safe to execute for real in order
@@ -477,6 +478,9 @@ class PurityAnalyzer
             if (!($node->name instanceof Node\Name)) {
                 return $this->rej('dynamic-call'); // $f(...)
             }
+            if (!Utils::hasPositionalArguments($node)) {
+                return $this->rej('non-positional-call');
+            }
             $fname = strtolower($node->name->toString());
             if (in_array($fname, self::CALLBACK_FUNCS, true)) {
                 if (!isset(self::CALLBACK_ARG[$fname])) {
@@ -490,17 +494,7 @@ class PurityAnalyzer
                         return $this->rej('impure-callback:' . $fname);
                     }
                 }
-                foreach ($node->args as $arg) {
-                    if ($arg->unpack || $arg->byRef) {
-                        return $this->rej('arg-unpack-or-byref');
-                    }
-                }
                 return $this->checkNode($node->args); // the array/pattern/value args must be pure too
-            }
-            foreach ($node->args as $arg) {
-                if ($arg->unpack || $arg->byRef) {
-                    return $this->rej('arg-unpack-or-byref');
-                }
             }
             if (!in_array($fname, self::PURE_BUILTINS, true)) {
                 // May still be a pure user function.

@@ -44,4 +44,10 @@ class AttrName
     const GLOBAL_ORDER = 'globalOrder';
     /** Set on the closure FuncCallReducer builds to reduce a call: its body runs now. */
     const INLINED_BODY = 'inlinedBody';
+    /** Function calls and bodies whose spelling depends on lexical imports or namespace. */
+    const FUNCTION_CONTEXT = 'functionContext';
+    /** Absolute function name, or null when an unqualified call may fall back to global. */
+    const RESOLVED_FUNCTION = 'resolvedFunction';
+    /** This constant cannot be resolved from its spelling alone. */
+    const CONSTANT_CONTEXT = 'constantContext';
 }

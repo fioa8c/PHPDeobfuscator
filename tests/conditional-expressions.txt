@@ -1,0 +1,117 @@
+INPUT
+$label = "before";
+false && ($label = "and");
+echo $label;
+true or ($label = "or");
+echo $label;
+"keep" ?? ($label = "coalesce");
+echo $label;
+OUTPUT
+$label = "before";
+false;
+echo "before";
+true;
+echo "before";
+"keep";
+echo "before";
+INPUT
+function describe($flag) {
+    $label = "before";
+    $flag && ($label = "after");
+    echo $label;
+}
+OUTPUT
+function describe($flag)
+{
+    $label = "before";
+    $flag && ($label = "after");
+    echo $label;
+}
+INPUT
+$label = "before";
+$result = $flag ? ($label = "after") : $label . "!";
+echo $result, $label;
+OUTPUT
+$label = "before";
+$result = $flag ? $label = "after" : "before!";
+echo $result, $label;
+INPUT
+$label = "before";
+false ? ($label = "unreachable") : $label . "!";
+echo $label;
+OUTPUT
+$label = "before";
+"before!";
+echo "before";
+INPUT
+$label = "before";
+true && ($label = "after");
+echo $label;
+OUTPUT
+$label = "before";
+true && ($label = "after");
+echo $label;
+INPUT
+$label = "before";
+($label = "condition") ? $label . "!" : ($label = "unreachable");
+echo $label;
+OUTPUT
+$label = "before";
+($label = "condition") ? "condition!" : ($label = "unreachable");
+echo $label;
+INPUT
+function alias_if($flag) {
+    $first = "a";
+    $second = "b";
+    $flag && ($first =& $second);
+    $first = "c";
+    echo $second;
+}
+OUTPUT
+function alias_if($flag)
+{
+    $first = "a";
+    $second = "b";
+    $flag && ($first =& $second);
+    $first = "c";
+    echo $second;
+}
+INPUT
+$value = "before";
+$parts = [&$value];
+$flag && ($parts[0] = "after");
+echo $value;
+OUTPUT
+$value = "before";
+$parts = [&$value];
+$flag && ($parts[0] = "after");
+echo $value;
+INPUT
+use function define as set_constant;
+$flag && set_constant('CHECK', 42);
+echo CHECK;
+OUTPUT
+use function define as set_constant;
+$flag && set_constant('CHECK', 42);
+echo CHECK;
+INPUT
+$label = "before";
+$label ??= ($changed = "after");
+echo $label, isset($changed);
+OUTPUT
+$label = "before";
+$label ??= $changed = "after";
+echo "before", isset($changed);
+INPUT
+$index = 0;
+$parts = ["one", "two"];
+$parts[$index++] ??= "added";
+echo $index, implode(",", $parts);
+OUTPUT
+$index = 0;
+$parts = ["one", "two"];
+$parts[(function () use(&$index) {
+    $index = 1;
+    return 0;
+})()] ??= "added";
+echo 1, implode(",", $parts);

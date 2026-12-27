@@ -1,0 +1,20 @@
+INPUT
+$parts = ['one', 'two'];
+$joined = [...$parts, '!'];
+echo implode('', $joined);
+OUTPUT
+$parts = ['one', 'two'];
+$joined = [...$parts, '!'];
+echo implode('', $joined);
+INPUT
+$items = [...$parts, 'last'];
+echo $items[1];
+OUTPUT
+$items = [...$parts, 'last'];
+echo $items[1];
+INPUT
+$items = ['name' => 'before', ...['name' => 'after']];
+echo $items['name'];
+OUTPUT
+$items = ['name' => 'before', ...['name' => 'after']];
+echo $items['name'];

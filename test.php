@@ -11,6 +11,7 @@ $testdir = dirname(__FILE__) . '/tests';
 $d = opendir($testdir);
 
 $failures = 0; // failed cases; decides the exit code
+$formatter = new \PHPDeobfuscator\Analysis\ReportFormatter();
 
 while ($testfile = readdir($d)) {
     if ($testfile === '.' || $testfile === '..') {
@@ -89,6 +90,9 @@ while ($testfile = readdir($d)) {
         try {
             $deobfTree = $deobf->deobfuscate($deobf->parse($code));
             $out = $deobf->prettyPrint($deobfTree);
+            $findings = ($test['analysis'] !== null || $test['analysis_text'] !== null || $test['analysis_json'] !== null)
+                ? $deobf->analyze($out, $deobfTree)
+                : null;
         } catch (\Exception | \Error $e) {
             echo "Test $name failed:\n";
             echo "Exception: " . $e->getMessage() . "\n";
@@ -113,8 +117,6 @@ while ($testfile = readdir($d)) {
         $analysisGot = null;
         if ($test['analysis'] !== null) {
             $analysisExpected = trim(implode('', $test['analysis']));
-            $findings = $deobf->analyze($out, $deobfTree);
-            $formatter = new \PHPDeobfuscator\Analysis\ReportFormatter();
             $analysisGot = trim($formatter->formatFixture($findings));
             $analysisPass = ($analysisGot === $analysisExpected);
         }
@@ -139,10 +141,8 @@ while ($testfile = readdir($d)) {
         $analysisTextPass = true;
         $analysisTextExpected = null;
         $analysisTextGot = null;
-        if (isset($test['analysis_text']) && $test['analysis_text'] !== null) {
+        if ($test['analysis_text'] !== null) {
             $analysisTextExpected = trim(implode('', $test['analysis_text']));
-            $findings = $deobf->analyze($out, $deobfTree);
-            $formatter = new \PHPDeobfuscator\Analysis\ReportFormatter();
             $analysisTextGot = trim($formatter->formatText($findings));
             $analysisTextPass = ($analysisTextGot === $analysisTextExpected);
         }
@@ -158,10 +158,8 @@ while ($testfile = readdir($d)) {
         $analysisJsonPass = true;
         $analysisJsonExpected = null;
         $analysisJsonGot = null;
-        if (isset($test['analysis_json']) && $test['analysis_json'] !== null) {
+        if ($test['analysis_json'] !== null) {
             $analysisJsonExpected = trim(implode('', $test['analysis_json']));
-            $findings = $deobf->analyze($out, $deobfTree);
-            $formatter = new \PHPDeobfuscator\Analysis\ReportFormatter();
             $analysisJsonGot = trim($formatter->formatJson($findings));
             $expectedDecoded = json_decode($analysisJsonExpected, true);
             $gotDecoded = json_decode($analysisJsonGot, true);
