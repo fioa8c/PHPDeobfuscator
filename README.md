@@ -301,6 +301,8 @@ php test.php
 
 The runner discovers every `tests/*.txt` fixture file and prints `pass`/`failed` per `INPUT`/`OUTPUT` block.
 
+The [static decoding cases](tests/decode-quality.php) run through the same worker as the web API. Eleven synthetic examples must reduce to the expected literal. A twelfth checks that request-dependent input remains unresolved. Additional regression cases check that unknown effects and unbounded loops are preserved.
+
 ## Release checklist
 
 Use `v0.1.1` as an example and substitute the version you plan to release.

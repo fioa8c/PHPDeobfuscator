@@ -58,7 +58,7 @@ function h($x)
     }
     return 2;
 }
-echo h(1);
+echo 1;
 INPUT
 function g($s) { $a = substr($s, 0, 2); $b = strrev($a); return $b . "!"; }
 echo g("hello");

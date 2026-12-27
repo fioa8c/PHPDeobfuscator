@@ -15,6 +15,11 @@ use PHPDeobfuscator\ValRef\ScalarValue;
 
 class Utils
 {
+    public const SUPERGLOBALS = [
+        'GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE',
+        '_SESSION', '_REQUEST', '_ENV',
+    ];
+
     public static function scalarToNode($value, $attrs = array())
     {
         if (is_object($value) || is_resource($value)) {

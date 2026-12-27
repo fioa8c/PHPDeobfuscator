@@ -53,7 +53,13 @@ final class CallFindings
             $line = $call->getStartLine();
             if ($indirect) {
                 $facts['calls'][$target][] = $line;
-                $readable?->nameCall($call, $target);
+                if ($readable !== null) {
+                    $readable->nameCall($call, $target);
+                    $literal = $values->infer($call);
+                    if (is_string($literal)) {
+                        $readable->reduceValue($call, $literal);
+                    }
+                }
             }
             $behavior = $this->wordpressBehavior($target, $call, $values, $finder);
             if ($behavior !== null) {

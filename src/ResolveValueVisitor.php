@@ -113,6 +113,16 @@ class ResolveValueVisitor extends \PhpParser\NodeVisitorAbstract
             }
         } elseif ($expr instanceof Expr\ErrorSuppress) {
             $value = Utils::getValueRef($expr->expr);
+        } elseif ($expr instanceof Expr\ArrayDimFetch && $expr->var instanceof Expr\Array_
+            && $expr->dim !== null && $expr->getAttribute(AttrName::LVALUE) !== true
+            && Utils::isSideEffectFree($expr)) {
+            $array = Utils::getValueRef($expr->var);
+            if ($array instanceof ArrayVal) {
+                // A different element can still cause a diagnostic on access
+                // or evaluation. Require the entire temporary array to be known.
+                $array->getValue();
+                $value = $array->arrayFetch(Utils::arrayKey(Utils::getValue($expr->dim)));
+            }
         }
         if ($value === null) {
             // Try resolving any variable references

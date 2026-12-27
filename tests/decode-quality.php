@@ -1,0 +1,79 @@
+<?php
+
+// Run the web worker on synthetic inputs and inspect its output as text.
+function webDecode(string $code): string
+{
+    $process = proc_open(
+        [PHP_BINARY, __DIR__ . '/../web/worker.php'],
+        [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']],
+        $pipes
+    );
+    if (!is_resource($process)) {
+        return '';
+    }
+    fwrite($pipes[0], "<?php\n" . $code);
+    fclose($pipes[0]);
+    $result = '';
+    while (($line = fgets($pipes[1])) !== false) {
+        $event = json_decode($line, true);
+        $result = $event['result']['code'] ?? $result;
+    }
+    fclose($pipes[1]);
+    return proc_close($process) === 0 ? $result : '';
+}
+
+$marker = 'phpry-bench-alpha';
+$base64 = base64_encode($marker);
+$compressed = base64_encode(gzdeflate($marker));
+$fragment = base64_encode('echo "' . $marker . '";');
+$hex = bin2hex($marker);
+$bytes = implode(',', unpack('C*', $marker));
+
+$cases = [
+    'base64' => 'echo base64_decode("' . $base64 . '");',
+    'deflate-base64' => 'echo gzinflate(base64_decode("' . $compressed . '"));',
+    'dynamic-function' => '$f="base64_"."decode"; echo $f("' . $base64 . '");',
+    'literal-eval' => 'eval(base64_decode("' . $fragment . '"));',
+    'hex-pack' => 'echo pack("H*", "' . $hex . '");',
+    'self-read' => '$data = file_get_contents(__FILE__); $parts = explode("/* end:"." ", $data);'
+        . ' echo base64_decode(trim(explode("*/", $parts[1])[0])); /* end: ' . $base64 . ' */',
+    'foreach-bytes' => 'function plain($values) { $text = ""; foreach ($values as $byte) { $text .= chr($byte); }'
+        . ' return $text; } echo plain([' . $bytes . ']);',
+    'while-reverse' => 'function backwards($input) { $i = strlen($input); $text = "";'
+        . ' while ($i > 0) { $i--; $text .= $input[$i]; } return $text; } echo backwards("' . strrev($marker) . '");',
+    'custom-loop-hex' => 'function plain($hex) { $text = ""; for ($i = 0; $i < strlen($hex); $i += 2) {'
+        . ' $text .= chr(hexdec(substr($hex, $i, 2))); } return $text; } echo plain("' . $hex . '");',
+    'forward-helper' => 'function join_text($chunks) { $text=""; foreach ($chunks as $chunk) { $text .= $chunk; }'
+        . ' return $text; } $message = join_text(["phpry-", "bench-", "alpha"]); echo $message;',
+    'stateful-lookup' => 'function pick($key) { static $map; if (is_array($key)) { $map = $key; return; }'
+        . ' return isset($map[$key]) ? $map[$key] : ""; } pick(["a"=>"base64_", "b"=>"decode"]);'
+        . ' echo (pick("a").pick("b"))("' . $base64 . '");',
+];
+
+$checks = [];
+foreach ($cases as $name => $source) {
+    $checks['decode quality / ' . $name] = preg_match('/echo\s+([\'"])phpry-bench-alpha\1\s*;/', webDecode($source)) === 1;
+}
+$checks['decode quality / runtime input remains opaque'] = str_contains(
+    webDecode('echo base64_decode($_POST["data"]);'),
+    'base64_decode($_POST["data"])'
+);
+$checks['decode quality / temporary array keeps side effects'] = str_contains(
+    webDecode('echo trim([unknown_helper(), " harmless "][1]);'),
+    'unknown_helper()'
+);
+$checks['decode quality / helper keeps writes to superglobals'] = str_contains(
+    webDecode('function write_request() { $_POST = []; return "opaque"; } echo write_request();'),
+    'echo write_request();'
+);
+$checks['decode quality / helper keeps effects in an argument'] = str_contains(
+    webDecode('function join_text($chunks) { $r = ""; foreach ($chunks as $c) { $r .= $c; } return $r; }'
+        . ' echo join_text($changed = ["x", "y"]);'),
+    'join_text($changed ='
+);
+$checks['decode quality / nonterminating loop remains opaque'] = str_contains(
+    webDecode('function repeat() { while (true) {} return "opaque"; } echo repeat();'),
+    'echo repeat();'
+);
+
+return $checks;

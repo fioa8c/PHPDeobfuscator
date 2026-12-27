@@ -21,6 +21,7 @@ final class StaticValues
     private const MAX_STRING = 8192;
     private const MAX_ARRAY_ITEMS = 2048;
     private const STATIC_SLOTS = "\0static";
+    private const HOST_VARIABLES = [...Utils::SUPERGLOBALS, 'this'];
 
     private array $declarations = [];
     private array $properties = [];
@@ -143,6 +144,39 @@ final class StaticValues
         }
     }
 
+    /** Evaluate a standalone helper against already resolved argument values. */
+    public function inferFunction(Stmt\Function_ $function, array $args)
+    {
+        $name = $function->name->toLowerString();
+        $declarations = $this->declarations;
+        $this->declarations = [$name => $function];
+        try {
+            foreach ($args as $arg) {
+                $this->checkArgumentSize($arg);
+            }
+            return $this->declaredCall($function, $name, $args);
+        } catch (UnknownValueException | \ArithmeticError | \TypeError | \ValueError $error) {
+            return null;
+        } finally {
+            $this->declarations = $declarations;
+        }
+    }
+
+    private function checkArgumentSize($value): void
+    {
+        $this->tick();
+        if (is_string($value)) {
+            $this->boundedString($value);
+        } elseif (is_array($value)) {
+            if (count($value) > self::MAX_ARRAY_ITEMS) {
+                throw new UnknownValueException();
+            }
+            foreach ($value as $item) {
+                $this->checkArgumentSize($item);
+            }
+        }
+    }
+
     private function tick(): void
     {
         if (--$this->steps < 0) {
@@ -225,7 +259,9 @@ final class StaticValues
             return $this->binary($node, $left, $right);
         }
         if ($node instanceof Expr\Assign || $node instanceof Expr\AssignOp\Concat
-            || $node instanceof Expr\PostInc || $node instanceof Expr\PostDec) {
+            || $node instanceof Expr\AssignOp\Plus || $node instanceof Expr\AssignOp\Minus
+            || $node instanceof Expr\PostInc || $node instanceof Expr\PostDec
+            || $node instanceof Expr\PreInc || $node instanceof Expr\PreDec) {
             return $this->assign($node, $locals, $owner);
         }
         if ($node instanceof Expr\FuncCall || $node instanceof Expr\StaticCall) {
@@ -244,9 +280,12 @@ final class StaticValues
         }
         return match (true) {
             $node instanceof BinaryOp\Minus => $left - $right,
+            $node instanceof BinaryOp\Plus => $left + $right,
             $node instanceof BinaryOp\Mod => $left % $right,
             $node instanceof BinaryOp\BitwiseXor => $left ^ $right,
             $node instanceof BinaryOp\Smaller => $left < $right,
+            $node instanceof BinaryOp\Greater => $left > $right,
+            $node instanceof BinaryOp\SmallerOrEqual => $left <= $right,
             $node instanceof BinaryOp\GreaterOrEqual => $left >= $right,
             default => throw new UnknownValueException(),
         };
@@ -263,7 +302,8 @@ final class StaticValues
     // A slot is either a local variable or a static property of this class.
     private function slot(Expr $node, string $owner, array $locals): ?string
     {
-        if ($node instanceof Expr\Variable && is_string($node->name)) {
+        if ($node instanceof Expr\Variable && is_string($node->name)
+            && !in_array($node->name, self::HOST_VARIABLES, true)) {
             return $locals[self::STATIC_SLOTS][$node->name] ?? $node->name;
         }
         if ($node instanceof Expr\StaticPropertyFetch && str_contains($owner, '::')
@@ -304,7 +344,15 @@ final class StaticValues
                 }
                 $value = $this->boundedString($old . $suffix);
             } elseif (is_int($old)) {
-                $value = $old + ($node instanceof Expr\PostInc ? 1 : -1);
+                if ($node instanceof Expr\AssignOp) {
+                    $step = $this->value($node->expr, $locals, $owner);
+                    if (!is_int($step)) {
+                        throw new UnknownValueException();
+                    }
+                    $value = $node instanceof Expr\AssignOp\Plus ? $old + $step : $old - $step;
+                } else {
+                    $value = $old + ($node instanceof Expr\PostInc || $node instanceof Expr\PreInc ? 1 : -1);
+                }
             } else {
                 throw new UnknownValueException();
             }
@@ -346,7 +394,11 @@ final class StaticValues
         if (!array_key_exists($name, $this->declarations)) {
             return $this->builtin($name, $args);
         }
-        $declaration = $this->declarations[$name];
+        return $this->declaredCall($this->declarations[$name], $name, $args);
+    }
+
+    private function declaredCall(?Node\FunctionLike $declaration, string $name, array $args)
+    {
         if ($declaration === null || $declaration->returnsByRef() || $declaration->getReturnType() !== null
             || count($args) > count($declaration->getParams())
             || $declaration->getStmts() === null || $this->depth >= 12) {
@@ -357,7 +409,8 @@ final class StaticValues
         try {
             $parameters = [];
             foreach ($declaration->getParams() as $index => $param) {
-                if ($param->byRef || $param->variadic || $param->type !== null || !is_string($param->var->name)) {
+                if ($param->byRef || $param->variadic || $param->type !== null || !is_string($param->var->name)
+                    || in_array($param->var->name, self::HOST_VARIABLES, true)) {
                     throw new UnknownValueException();
                 }
                 $parameters[$param->var->name] = array_key_exists($index, $args) ? $args[$index]
@@ -380,9 +433,15 @@ final class StaticValues
                 $name === 'chr' && is_int($arg) => chr($arg),
                 $name === 'is_array' => is_array($arg),
                 $name === 'strrev' && is_string($arg) => strrev($arg),
+                $name === 'base64_decode' && is_string($arg) => base64_decode($arg),
+                $name === 'hexdec' && is_string($arg) && ctype_xdigit($arg) => hexdec($arg),
                 $name === 'str_split' && is_string($arg) && strlen($arg) <= self::MAX_ARRAY_ITEMS => str_split($arg),
                 default => throw new UnknownValueException(),
             };
+        }
+        if ($name === 'substr' && count($args) === 3 && is_string($args[0])
+            && is_int($args[1]) && is_int($args[2])) {
+            return substr($args[0], $args[1], $args[2]);
         }
         if (count($args) === 2) {
             [$left, $right] = $args;
@@ -439,22 +498,64 @@ final class StaticValues
                 }
                 continue;
             }
-            if ($node instanceof Stmt\For_ && count($node->cond) === 1) {
-                foreach ($node->init as $init) {
-                    $this->value($init, $locals, $owner);
-                }
-                while ($this->value($node->cond[0], $locals, $owner)) {
-                    $result = $this->statements($node->stmts, $locals, $owner);
-                    if ($result !== null) {
-                        return $result;
-                    }
-                    foreach ($node->loop as $step) {
-                        $this->value($step, $locals, $owner);
-                    }
-                }
-                continue;
+            if ($node instanceof Stmt\While_ || ($node instanceof Stmt\For_ && count($node->cond) === 1)) {
+                $condition = $node instanceof Stmt\While_ ? $node->cond : $node->cond[0];
+                $result = $this->conditionalLoop($node, $condition, $locals, $owner);
+            } elseif ($node instanceof Stmt\Foreach_) {
+                $result = $this->arrayLoop($node, $locals, $owner);
+            } else {
+                throw new UnknownValueException();
             }
+            if ($result !== null) {
+                return $result;
+            }
+        }
+        return null;
+    }
+
+    private function conditionalLoop(Stmt $loop, Expr $condition, array &$locals, string $owner): ?array
+    {
+        foreach ($loop->init ?? [] as $init) {
+            $this->value($init, $locals, $owner);
+        }
+        while ($this->value($condition, $locals, $owner)) {
+            $result = $this->statements($loop->stmts, $locals, $owner);
+            if ($result !== null) {
+                return $result;
+            }
+            foreach ($loop->loop ?? [] as $step) {
+                $this->value($step, $locals, $owner);
+            }
+        }
+        return null;
+    }
+
+    private function arrayLoop(Stmt\Foreach_ $loop, array &$locals, string $owner): ?array
+    {
+        if ($loop->byRef) {
             throw new UnknownValueException();
+        }
+        foreach (array_filter([$loop->keyVar, $loop->valueVar]) as $target) {
+            if (!$target instanceof Expr\Variable || !is_string($target->name)
+                || in_array($target->name, self::HOST_VARIABLES, true)
+                || isset($locals[self::STATIC_SLOTS][$target->name])) {
+                throw new UnknownValueException();
+            }
+        }
+        $array = $this->value($loop->expr, $locals, $owner);
+        if (!is_array($array) || count($array) > self::MAX_ARRAY_ITEMS) {
+            throw new UnknownValueException();
+        }
+        foreach ($array as $key => $value) {
+            $this->tick();
+            if ($loop->keyVar !== null) {
+                $locals[$loop->keyVar->name] = $key;
+            }
+            $locals[$loop->valueVar->name] = $value;
+            $result = $this->statements($loop->stmts, $locals, $owner);
+            if ($result !== null) {
+                return $result;
+            }
         }
         return null;
     }

@@ -88,8 +88,9 @@ class GlobalEffects
             }
         }
         $this->pendingCalls = array();
+        $superglobals = array_fill_keys(Utils::SUPERGLOBALS, true);
         foreach ($new as $body) {
-            $body->writes = array_intersect_key($body->assigned, $body->imports);
+            $body->writes = array_intersect_key($body->assigned, $body->imports + $superglobals);
             $this->written += $body->writes;
         }
         $this->reachable = array();

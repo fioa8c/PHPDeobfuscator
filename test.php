@@ -14,7 +14,7 @@ $failures = 0; // failed cases; decides the exit code
 $formatter = new \PHPDeobfuscator\Analysis\ReportFormatter();
 
 while ($testfile = readdir($d)) {
-    if ($testfile === '.' || $testfile === '..') {
+    if (!str_ends_with($testfile, '.txt')) {
         continue;
     }
     $f = fopen($testdir . '/' . $testfile, 'r');
@@ -242,9 +242,11 @@ foreach ($readCases as $i => $case) {
     }
 }
 
-foreach (require __DIR__ . '/tests/static-calls.php' as $name => $passed) {
-    echo 'Test ' . $name . ($passed ? " pass\n" : " failed\n");
-    $failures += (int) !$passed;
+foreach (['static-calls.php', 'decode-quality.php'] as $testfile) {
+    foreach (require __DIR__ . '/tests/' . $testfile as $name => $passed) {
+        echo 'Test ' . $name . ($passed ? " pass\n" : " failed\n");
+        $failures += (int) !$passed;
+    }
 }
 
 if ($failures > 0) {

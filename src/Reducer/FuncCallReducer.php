@@ -5,6 +5,7 @@ namespace PHPDeobfuscator\Reducer;
 use PhpParser\Node;
 
 use PHPDeobfuscator\AttrName;
+use PHPDeobfuscator\Analysis\StaticValues;
 use PHPDeobfuscator\FunctionSandbox;
 use PHPDeobfuscator\Reducer\EvalReducer;
 use PHPDeobfuscator\Resolver;
@@ -34,6 +35,7 @@ class FuncCallReducer extends AbstractReducer
      */
     const MAX_INLINE_ATTEMPTS = 4000;
     private int $inlineAttempts = 0;
+    private ?StaticValues $staticValues = null;
 
     /** Optional real-execution fallback for provably pure user functions. */
     private ?\PHPDeobfuscator\PureFunction\PurityAnalyzer $purityAnalyzer = null;
@@ -335,7 +337,8 @@ class FuncCallReducer extends AbstractReducer
                 if (++$this->inlineAttempts > self::MAX_INLINE_ATTEMPTS) {
                     return null;
                 }
-                $value = $this->tryExecutePure($name, $directValues);
+                $value = $this->tryStaticHelper($func, $node, $directValues)
+                    ?? $this->tryExecutePure($name, $directValues);
                 return $value === null ? null : Utils::scalarToNode($value);
             }
         }
@@ -400,7 +403,8 @@ class FuncCallReducer extends AbstractReducer
         }
         $value = $this->extractInlinedReturn($stmts);
         if ($value === null && $cacheable) {
-            $value = $this->tryExecutePure($name, $argValues);
+            $value = $this->tryStaticHelper($func, $node, $argValues)
+                ?? $this->tryExecutePure($name, $argValues);
         }
         // Only record if no function was registered while reducing the body;
         // otherwise a later attempt might legitimately do better. A result that
@@ -413,6 +417,18 @@ class FuncCallReducer extends AbstractReducer
             $this->inlineCache[$cacheKey] = $value;
         }
         return $value === null ? null : Utils::scalarToNode($value);
+    }
+
+    private function tryStaticHelper(Node\Stmt\Function_ $function, Node\Expr\FuncCall $node, array $args)
+    {
+        foreach ($node->args as $arg) {
+            if (!Utils::isSideEffectFree($arg->value)) {
+                return null;
+            }
+        }
+        $this->staticValues ??= new StaticValues([]);
+        $value = $this->staticValues->inferFunction($function, $args);
+        return is_scalar($value) ? $value : null;
     }
 
     /**
