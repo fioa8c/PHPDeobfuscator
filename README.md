@@ -1,8 +1,10 @@
-# PHPDeobfuscator
+# PHPry
 
 ## Overview
 
-This deobfuscator attempts to reverse common obfuscation techniques applied to PHP source code.
+PHPry peels back layers of PHP obfuscation to make source code easier to read and inspect.
+
+PHPry is an independently maintained fork of [PHPDeobfuscator](https://github.com/simon816/PHPDeobfuscator), originally created by Simon816. See [LICENSE](LICENSE) for the MIT license and original copyright notice.
 
 It is implemented in PHP with the help of [PHP-Parser](https://github.com/nikic/PHP-Parser).
 
@@ -19,18 +21,18 @@ It is implemented in PHP with the help of [PHP-Parser](https://github.com/nikic/
 
 ## Installation
 
-Requires PHP 8.0+. PHP Deobfuscator uses [Composer](https://getcomposer.org/) to manage its dependencies. Make sure Composer is installed first.
+Requires PHP 8.0+ and [Composer](https://getcomposer.org/).
 
 Run `composer install` in the root of this project to fetch dependencies.
 
 A `Dockerfile` (pinning `php:8.5-cli-bookworm`) is also included. To build the image:
 
 ```
-docker build -t phpdeobf .
+docker build -t phpry .
 ```
 
-The image's default command is `php index.php` with no arguments, which only
-prints usage — `docker run --rm phpdeobf` does not deobfuscate anything. To run
+The image's default command is `php index.php` with no arguments, which prints
+usage when you run `docker run --rm phpry`. To run
 the tool against a file on your machine, see
 [Running a sample in Docker](#running-a-sample-in-docker).
 
@@ -42,7 +44,7 @@ changing the source.
 ### CLI
 
 ```
-php index.php [-f filename] [-t] [-o] [-a] [-j] [-c] [-x]
+php index.php -f filename [-t] [-o] [-a] [-j] [-c] [-x] [-e] [-u] [-r]
 
 required arguments:
 
@@ -56,6 +58,9 @@ optional arguments:
 -j    Append a security-analysis JSON report after the deobfuscated code
 -c    Strip all comments from the input (runs first, so -o/-a annotations remain)
 -x    Execute provably pure user functions in a sandbox to resolve decoder calls
+-e    Capture nested eval layers with the optional php-eval-hook extension
+-u    Remove unused assignments when the analysis can prove they are safe to drop
+-r    Rename obfuscated variables when the code makes their role clear
 ```
 
 `-h`, or running with no arguments, prints usage.
@@ -77,14 +82,14 @@ directory that holds it (read-only) and override the default command, passing
 the *container* path to `-f`:
 
 ```
-docker run --rm -v "$PWD/samples:/samples:ro" phpdeobf \
+docker run --rm -v "$PWD/samples:/samples:ro" phpry \
   php index.php -f /samples/obfuscated.php
 ```
 
 Any host directory works:
 
 ```
-docker run --rm -v "/path/to/malware:/samples:ro" phpdeobf \
+docker run --rm -v "/path/to/malware:/samples:ro" phpry \
   php index.php -f /samples/suspicious.php > deobfuscated.php
 ```
 
@@ -104,7 +109,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -m 2g \
   -v "$PWD/samples:/samples:ro" \
-  phpdeobf \
+  phpry \
   php index.php -f /samples/obfuscated.php -x
 ```
 

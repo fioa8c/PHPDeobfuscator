@@ -1,4 +1,7 @@
 {
+    "name": "fioa8c/phpry",
+    "description": "A PHP source-code deobfuscator with optional security analysis.",
+    "license": "MIT",
     "require": {
         "php": "^8.0",
         "nikic/php-parser": "^4",
