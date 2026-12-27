@@ -23,7 +23,25 @@ It is implemented in PHP with the help of [PHP-Parser](https://github.com/nikic/
 
 Requires PHP 8.0+ and [Composer](https://getcomposer.org/).
 
+### From Packagist
+
+Install [fioa8c/phpry](https://packagist.org/packages/fioa8c/phpry) from your Composer project root:
+
+```sh
+composer require fioa8c/phpry:0.1.0
+```
+
+Run PHPry from the same directory:
+
+```sh
+php vendor/fioa8c/phpry/index.php -f input.php
+```
+
+### From source
+
 Run `composer install` in the root of this project to fetch dependencies.
+
+### With Docker
 
 A `Dockerfile` (pinning `php:8.5-cli-bookworm`) is also included. To build the image:
 
