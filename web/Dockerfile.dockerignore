@@ -4,6 +4,7 @@
 !src/**
 !web/
 !web/report.php
+!web/analyze-source.php
 !web/worker.php
 !web/public/
 !web/public/analyze.php

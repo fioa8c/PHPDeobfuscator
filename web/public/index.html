@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="phpry-api" content="./analyze.php">
+    <meta name="phpry-browser-worker" content="">
     <title>PHPry · Análise de PHP</title>
     <link rel="stylesheet" href="./style.css">
     <script src="./app.js" type="module"></script>
@@ -23,6 +24,10 @@
                     <p>Cole um trecho com a tag de abertura ou abra um arquivo PHP.</p>
                 </div>
                 <div class="actions">
+                    <select id="analysis-mode" aria-label="Onde analisar" hidden>
+                        <option value="browser">No navegador</option>
+                        <option value="server">Na API</option>
+                    </select>
                     <button type="button" id="example">Carregar exemplo</button>
                     <button type="button" id="choose-file">Abrir arquivo</button>
                     <input type="file" id="file" accept=".php,.phtml,.inc,.txt" hidden>

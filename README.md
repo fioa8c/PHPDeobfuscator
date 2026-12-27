@@ -161,11 +161,11 @@ For a public deployment, use `web/public` as the document root and run the PHP s
 
 ### Online deployment
 
-The [GitHub Pages workflow](.github/workflows/pages.yml) publishes the static frontend. Set **Settings → Pages → Source** to **GitHub Actions**. It only publishes the frontend assets, including when the API URL is still pending.
+The [GitHub Pages workflow](.github/workflows/pages.yml) publishes the static frontend and the browser analyzer. Set **Settings → Pages → Source** to **GitHub Actions**. The browser mode runs PHPry in a Web Worker using [WordPress Playground's PHP.wasm](https://developer.wordpress.org/playground/developers/architecture/php-wasm-packages/). It reads the submitted source as data in memory and sends only requests for static assets. The runtime's upstream source is in the [WordPress Playground repository](https://github.com/WordPress/wordpress-playground).
 
 For the PHP API, deploy [render.yaml](render.yaml) as a Render Blueprint. It builds the image in [web/Dockerfile](web/Dockerfile) on the free plan. The image serves only the analysis and health endpoints, runs as `www-data`, and uses a Linux seccomp filter to deny network access to the analysis subprocess. Its `PHPRY_WEB_ORIGIN` must match the Pages origin, such as `https://fioa8c.github.io`, without the repository path or trailing slash.
 
-Once the API is healthy, set the GitHub Actions repository variable `PHPRY_API_URL` to its public HTTPS URL ending in `/analyze.php` and run **Deploy PHPry to GitHub Pages**. The Render free service can take about a minute to start after inactivity. See the [GitHub Pages deployment guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) and [Render free plan documentation](https://render.com/docs/free).
+For the optional API mode, set the GitHub Actions repository variable `PHPRY_API_URL` to its public HTTPS URL ending in `/analyze.php` and run **Deploy PHPry to GitHub Pages**. The hosted UI defaults to browser analysis where supported. The Render free service can take about a minute to start after inactivity. See the [GitHub Pages deployment guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) and [Render free plan documentation](https://render.com/docs/free).
 
 The form in the root `index.php` remains available for existing integrations. The optional `?analyze=text|json|both` query parameter appends a security-analysis report (mirrors the CLI `-a`/`-j` flags).
 

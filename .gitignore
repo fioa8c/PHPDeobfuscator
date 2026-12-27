@@ -19,3 +19,7 @@
 
 # Stray downloaded archive
 /mago-*.tar.gz
+
+# Browser analyzer build artifacts
+/web/browser/node_modules/
+/dist/

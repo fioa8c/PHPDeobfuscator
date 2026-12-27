@@ -90,7 +90,12 @@ class EvalReducer extends AbstractReducer
             // leave the eval() call intact and never abort the whole file. A
             // stack trace here used to be dumped to STDOUT, corrupting the
             // deobfuscated output; keep a one-line breadcrumb on STDERR instead.
-            fwrite(STDERR, 'note: eval() layer left intact (' . $e->getMessage() . ")\n");
+            $message = 'note: eval() layer left intact (' . $e->getMessage() . ')';
+            if (defined('STDERR')) {
+                fwrite(STDERR, $message . "\n");
+            } else {
+                error_log($message);
+            }
             return null;
         }
     }

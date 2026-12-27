@@ -24,9 +24,20 @@ const steps = [...document.querySelectorAll('[data-stage]')];
 const maxBytes = 256 * 1024;
 const maxLines = 20001;
 const apiEndpoint = document.querySelector('meta[name="phpry-api"]').content;
-const idleMessage = apiEndpoint
-    ? 'Pronto para analisar. Limite de 256 KiB por arquivo.'
-    : 'A API de análise ainda está aguardando configuração.';
+const browserWorker = document.querySelector('meta[name="phpry-browser-worker"]')?.content;
+const mode = document.querySelector('#analysis-mode');
+const browserAvailable = Boolean(browserWorker && globalThis.Worker && globalThis.WebAssembly && globalThis.DecompressionStream);
+mode.value = browserAvailable ? 'browser' : 'server';
+mode.hidden = !(browserAvailable && apiEndpoint);
+
+function readyMessage() {
+    if (mode.value === 'browser') {
+        return 'A análise roda neste navegador. Limite de 256 KiB por arquivo.';
+    }
+    return apiEndpoint
+        ? 'O código será enviado à API. Limite de 256 KiB por arquivo.'
+        : 'A API de análise ainda está aguardando configuração.';
+}
 const behaviorPanel = document.querySelector('#behavior-panel');
 const behaviors = document.querySelector('#behaviors');
 const behaviorCount = document.querySelector('#behavior-count');
@@ -72,7 +83,11 @@ const errors = {
     output_limit: 'O código decodificado excedeu o limite de saída. Analise um trecho menor.',
     timeout: 'A análise excedeu o limite de tempo. Tente um trecho menor.',
     analysis_failed: 'Não foi possível concluir a análise do código.',
-    connection: 'Não foi possível acessar o serviço de análise.',
+    connection: browserAvailable
+        ? 'A API não respondeu. O modo No navegador analisa o trecho localmente.'
+        : 'Não foi possível acessar o serviço de análise.',
+    blocked: 'A hospedagem recusou o envio antes da análise.',
+    browser_failed: 'Não foi possível iniciar ou concluir a análise no navegador.',
     encoding: 'Abra um arquivo de texto com codificação UTF-8.',
     no_php: 'Inclua uma tag de abertura PHP no trecho.',
 };
@@ -124,7 +139,8 @@ function resetResults() {
 
 function lockInput(locked) {
     source.readOnly = locked;
-    submit.disabled = locked || !apiEndpoint;
+    submit.disabled = locked || (mode.value === 'browser' ? !browserAvailable : !apiEndpoint);
+    mode.disabled = locked;
     chooseFile.disabled = locked;
     example.disabled = locked;
 }
@@ -133,7 +149,7 @@ function replaceSource(code, name) {
     resetResults();
     source.value = code;
     filename.textContent = name;
-    setStatus(idleMessage);
+    setStatus(readyMessage());
 }
 
 function goToLine(panel, number) {
@@ -223,7 +239,7 @@ for (const [from, to] of [[originalOutput, output], [output, originalOutput]]) {
 
 editOriginal.addEventListener('click', () => {
     resetResults();
-    setStatus(idleMessage);
+    setStatus(readyMessage());
     source.focus();
 });
 
@@ -325,11 +341,8 @@ function renderResult(result) {
     setStatus('Análise concluída.');
 }
 
-async function* readEvents(response) {
-    if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) {
-        throw new Error('Unexpected response');
-    }
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+async function* readEvents(stream) {
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
     let pending = '';
     try {
         while (true) {
@@ -347,6 +360,75 @@ async function* readEvents(response) {
     }
 }
 
+async function* serverEvents(bytes) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 80000);
+    try {
+        const response = await fetch(apiEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: bytes,
+            cache: 'no-store',
+            signal: controller.signal,
+        });
+        if (response.status === 403) {
+            yield { error: 'blocked' };
+        } else if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) {
+            yield { error: 'connection' };
+        } else {
+            yield* readEvents(response.body);
+        }
+    } catch {
+        yield { error: controller.signal.aborted ? 'timeout' : 'connection' };
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+async function* browserEvents(bytes) {
+    const worker = new Worker(browserWorker, { type: 'module' });
+    let failure;
+    let timeout;
+    const stream = new ReadableStream({
+        start(controller) {
+            let finished = false;
+            const stop = error => {
+                if (finished) return;
+                finished = true;
+                failure = error;
+                controller.close();
+                worker.terminate();
+            };
+            timeout = setTimeout(() => stop('timeout'), 80000);
+            worker.onerror = () => stop('browser_failed');
+            worker.onmessage = ({ data }) => {
+                if (data.type === 'ready') {
+                    clearTimeout(timeout);
+                    timeout = setTimeout(() => stop('timeout'), 12000);
+                } else if (data.type === 'stdout') {
+                    controller.enqueue(data.value);
+                } else {
+                    stop(data.error);
+                }
+            };
+            worker.postMessage(bytes, [bytes.buffer]);
+        },
+    });
+    try {
+        yield* readEvents(stream);
+        if (failure) yield { error: failure };
+    } finally {
+        clearTimeout(timeout);
+        worker.terminate();
+    }
+}
+
+mode.addEventListener('change', () => {
+    resetResults();
+    lockInput(false);
+    setStatus(readyMessage());
+});
+
 form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -359,19 +441,11 @@ form.addEventListener('submit', async event => {
     }
 
     lockInput(true);
-    setStatus('Enviando código…');
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 80000);
+    const inBrowser = mode.value === 'browser';
+    setStatus(inBrowser ? 'Preparando o analisador no navegador…' : 'Enviando código…');
     try {
-        const response = await fetch(apiEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: bytes,
-            cache: 'no-store',
-            signal: controller.signal,
-        });
         let terminal;
-        for await (const record of readEvents(response)) {
+        for await (const record of inBrowser ? browserEvents(bytes) : serverEvents(bytes)) {
             if (record.stage) {
                 showProgress(record.stage);
             } else {
@@ -387,9 +461,8 @@ form.addEventListener('submit', async event => {
         }
     } catch {
         showProgress(null);
-        setStatus(errors[controller.signal.aborted ? 'timeout' : 'connection'], true);
+        setStatus(errors[inBrowser ? 'browser_failed' : 'connection'], true);
     } finally {
-        clearTimeout(timeout);
         lockInput(false);
     }
 });
@@ -419,7 +492,7 @@ file.addEventListener('change', async () => {
 source.addEventListener('input', () => {
     filename.textContent = 'Trecho PHP';
     resetResults();
-    setStatus(idleMessage);
+    setStatus(readyMessage());
 });
 copy.addEventListener('click', async () => {
     try {
@@ -431,4 +504,4 @@ copy.addEventListener('click', async () => {
 });
 
 lockInput(false);
-setStatus(idleMessage);
+setStatus(readyMessage());

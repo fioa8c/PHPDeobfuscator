@@ -22,7 +22,7 @@ WORKDIR /app
 COPY --from=build /app/src ./src
 COPY --from=build /app/vendor ./vendor
 COPY --from=build /tmp/phpry-worker /usr/local/bin/phpry-worker
-COPY web/worker.php web/report.php ./web/
+COPY web/worker.php web/analyze-source.php web/report.php ./web/
 COPY web/public/analyze.php ./web/public/analyze.php
 RUN printf 'ok\n' > /app/web/public/health.txt
 ENV PHPRY_WORKER_LAUNCHER=/usr/local/bin/phpry-worker
