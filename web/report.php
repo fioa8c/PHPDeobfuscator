@@ -7,7 +7,7 @@ use PHPDeobfuscator\Analysis\ReadableCode;
 use PHPDeobfuscator\Deobfuscator;
 
 /** Group equivalent findings while retaining each distinct, navigable location. */
-function addOccurrence(array &$groups, array $finding, ?string $panel, int $line, ?string $context = null): void
+function addOccurrence(array &$groups, array $finding, ?string $panel, int $line, ?string $context = null, array $evidence = []): void
 {
     $key = serialize($finding);
     if (!isset($groups[$key])) {
@@ -16,6 +16,12 @@ function addOccurrence(array &$groups, array $finding, ?string $panel, int $line
     if ($panel !== null && $line > 0) {
         $location = ['panel' => $panel, 'line' => $line, 'context' => $context];
         $groups[$key]['locations'][serialize($location)] = $location;
+        foreach ($evidence as $entry) {
+            if ($entry['line'] > 0 && $entry['line'] !== $line) {
+                $location = $entry + ['panel' => $panel, 'context' => $context];
+                $groups[$key]['locations'][serialize($location)] = $location;
+            }
+        }
     }
     $view = $panel ?? 'unlocated';
     $groups[$key]['views'][$view] = ($groups[$key]['views'][$view] ?? 0) + 1;
@@ -38,24 +44,26 @@ function inspectView(
         $parsed = $readable === null ? ($analyzer->parse($source) ?? []) : $readable->parse();
         $facts = (new CallFindings())->inspect($parsed, $readable);
     } catch (PhpParser\Error $error) {
-        $facts = ['calls' => [], 'behaviors' => []];
+        $facts = (new CallFindings())->inspect($fallbackTree ?? []);
+        $location = null;
     }
     foreach ($facts['calls'] as $target => $lines) {
         $category = DangerousCatalog::lookup($target);
         foreach ($lines as $line) {
             $resolvedAt[$line] = ($resolvedAt[$line] ?? 0) + 1;
-            addOccurrence($calls, ['target' => $target], $panel, $line);
+            addOccurrence($calls, ['target' => $target], $location, $line);
             // These primitives need argument-specific checks. Finding their name
             // alone is enough for the call list but not for a risk alert.
             if ($category !== null && !in_array($target, ['preg_replace', 'preg_filter', 'header'], true)) {
-                addOccurrence($alerts, ['category' => $category, 'label' => $target, 'note' => null, 'inferred' => true], $panel, $line);
+                addOccurrence($alerts, ['category' => $category, 'label' => $target, 'note' => null, 'inferred' => true], $location, $line);
             }
         }
     }
     foreach ($facts['behaviors'] as $entry) {
         $line = $entry['line'];
-        unset($entry['line']);
-        addOccurrence($behaviors, $entry, $panel, $line);
+        $evidence = $entry['evidence'] ?? [];
+        unset($entry['line'], $entry['evidence']);
+        addOccurrence($behaviors, $entry, $location, $line, evidence: $evidence);
     }
     foreach ($report['sinks'] as $finding) {
         $line = $finding['line'];

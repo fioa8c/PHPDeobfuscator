@@ -41,6 +41,9 @@ function readyMessage() {
 const behaviorPanel = document.querySelector('#behavior-panel');
 const behaviors = document.querySelector('#behaviors');
 const behaviorCount = document.querySelector('#behavior-count');
+const contextPanel = document.querySelector('#context-panel');
+const contextItems = document.querySelector('#context-items');
+const contextCount = document.querySelector('#context-count');
 const callPanel = document.querySelector('#call-panel');
 const calls = document.querySelector('#calls');
 const callCount = document.querySelector('#call-count');
@@ -64,6 +67,16 @@ const behaviorLabels = {
     user_meta: 'Lê metadados de usuário',
     option_read: 'Lê uma opção do site',
     remote_get: 'Faz uma requisição HTTP',
+    remote_post: 'Envia uma requisição HTTP',
+    http_request: 'Faz uma requisição HTTP',
+    curl_transfer: 'Executa uma transferência cURL',
+    network_connect: 'Abre uma conexão de rede',
+    file_write: 'Grava dados em um arquivo',
+    stream_write: 'Grava dados em um fluxo',
+    file_delete: 'Remove um arquivo',
+    file_move: 'Move ou renomeia um arquivo',
+    file_copy: 'Copia um arquivo',
+    file_permissions: 'Altera permissões de um arquivo',
     remote_body: 'Lê o corpo da resposta HTTP',
     remote_body_output: 'Escreve o corpo da resposta HTTP na página',
     page_head: 'Registra um callback no cabeçalho da página',
@@ -73,6 +86,8 @@ const behaviorLabels = {
     user_query_write: 'Altera a consulta de usuários',
     plugin_list: 'Filtra a lista de plugins',
     plugin_list_remove: 'Remove um item da lista de plugins',
+    plugin_updates: 'Filtra informações de atualização de plugins',
+    plugin_updates_remove: 'Remove entradas da lista de atualizações de plugins',
     user_counts: 'Filtra as visualizações da lista de usuários',
     user_counts_write: 'Altera valores nas visualizações da lista de usuários',
     hook: 'Registra um hook do WordPress',
@@ -129,6 +144,8 @@ function resetResults() {
     behaviors.replaceChildren();
     calls.replaceChildren();
     behaviorPanel.hidden = true;
+    contextPanel.hidden = true;
+    contextPanel.open = false;
     callPanel.hidden = true;
     callPanel.open = false;
     alertCount.textContent = '';
@@ -287,12 +304,14 @@ function renderGroup(group, lineCounts, title, labelText, description = '', prio
     if (group.omittedLocations) note.append(' Mais ' + group.omittedLocations + ' locais omitidos.');
     if (note.textContent.trim()) details.append(note);
 
-    for (const { panel, line, context } of group.locations) {
+    const roles = { handle: 'abre conexão ou fluxo', configuration: 'configura a transferência', callback: 'operação no callback' };
+    for (const { panel, line, context, role } of group.locations) {
         if (!Number.isInteger(line) || line < 1 || line > lineCounts[panel]) continue;
         const jump = document.createElement('button');
         jump.type = 'button';
         jump.className = 'jump';
         jump.textContent = (panel === 'decoded' ? 'Decodificado' : 'Original') + ' · linha ' + line;
+        if (roles[role]) jump.textContent += ' · ' + roles[role];
         if (context) {
             jump.title = context === 'auto-exec' ? 'Escopo principal' : 'Em ' + context.replace(/^in-function:/, '');
         }
@@ -309,6 +328,30 @@ function renderAlert(finding, lineCounts) {
     return renderGroup(finding, lineCounts, category, finding.label, suggestion + evidence, priority);
 }
 
+function renderBehavior(group, lineCounts) {
+    const destinations = {
+        literal: 'Destino determinável pela análise estática.',
+        dynamic: 'Destino calculado pelo código.',
+        unknown: 'Destino indeterminado neste trecho.',
+        stderr: 'O fluxo de destino é a saída de erros.',
+        stdout: 'O fluxo de destino é a saída padrão.',
+    };
+    const modes = {
+        append: 'Acrescenta dados ao final.',
+        replace: 'Pode substituir o conteúdo existente.',
+        create: 'Solicita a criação de um novo arquivo.',
+    };
+    const notes = [
+        group.hook ? 'Registrado com ' + group.target + '().' : '',
+        destinations[group.destination],
+        group.method ? 'Método configurado como ' + group.method + '.' : '',
+        group.body ? 'Configura dados para o corpo da requisição.' : '',
+        group.conditional_body ? 'O corpo da requisição é configurado condicionalmente.' : '',
+        modes[group.mode],
+    ].filter(Boolean);
+    return renderGroup(group, lineCounts, behaviorLabels[group.kind], group.hook ?? group.target, notes.join(' '));
+}
+
 function renderResult(result) {
     decoded = result.code;
     const lineCounts = renderComparison(source.value, decoded, result.changes ?? []);
@@ -318,10 +361,11 @@ function renderResult(result) {
 
     behaviorPanel.hidden = result.behaviors.length === 0;
     behaviorCount.textContent = groupCount(result.behaviorCount, result.behaviors.length);
-    behaviors.replaceChildren(...result.behaviors.map(group => renderGroup(
-        group, lineCounts, behaviorLabels[group.kind], group.hook ?? group.target,
-        group.hook ? 'Registrado com ' + group.target + '().' : ''
-    )));
+    behaviors.replaceChildren(...result.behaviors.map(group => renderBehavior(group, lineCounts)));
+    const context = result.context ?? [];
+    contextPanel.hidden = context.length === 0;
+    contextCount.textContent = groupCount(result.contextCount ?? 0, context.length);
+    contextItems.replaceChildren(...context.map(group => renderBehavior(group, lineCounts)));
 
     callPanel.hidden = result.calls.length === 0;
     callCount.textContent = groupCount(result.callCount, result.calls.length);

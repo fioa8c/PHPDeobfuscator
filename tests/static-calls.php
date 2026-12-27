@@ -60,6 +60,42 @@ $multilineCode = new ReadableCode($multiline);
 (new CallFindings())->inspect($multilineCode->parse(), $multilineCode);
 $multilineView = $multilineCode->render();
 
+$operations = <<<'SOURCE'
+<?php
+$handle = curl_init($url);
+curl_setopt_array($handle, [CURLOPT_CUSTOMREQUEST => 'POST']);
+if ($includeBody) {
+    curl_setopt($handle, CURLOPT_POSTFIELDS, $data);
+}
+curl_exec($handle);
+$file = fopen($path, 'a');
+fwrite($file, $data);
+file_put_contents($path, $data, LOCK_EX | FILE_APPEND);
+if ($reset) {
+    $handle = curl_init('https://example.test/');
+}
+curl_exec($handle);
+add_action('init', 'register_settings');
+get_option('color');
+add_filter('all_plugins', 'remove_entry');
+function remove_entry($plugins) {
+    unset($plugins['example']);
+    return $plugins;
+}
+add_filter('site_transient_update_plugins', static function ($updates) {
+    unset($updates->response['example']);
+    return $updates;
+});
+SOURCE;
+$operationFacts = (new CallFindings())->inspect($analyzer->parse($operations))['behaviors'];
+$byKind = [];
+foreach ($operationFacts as $fact) {
+    $byKind[$fact['kind']][] = $fact;
+}
+$requests = $byKind['curl_transfer'] ?? [];
+$stream = $byKind['stream_write'][0] ?? [];
+$write = $byKind['file_write'][0] ?? [];
+
 return [
     'static call targets' => count($facts['calls']) === 1
         && count($facts['calls']['wp_remote_get'] ?? []) === 2,
@@ -76,4 +112,18 @@ return [
     'multiline call and side effects' => str_contains($multilineView['code'], "\\strlen\n('abc');")
         && str_contains($multilineView['code'], '($callee = ')
         && substr_count($multiline, "\n") === substr_count($multilineView['code'], "\n"),
+    'curl configuration and conditional body evidence' => ($requests[0]['method'] ?? null) === 'POST'
+        && $requests[0]['destination'] === 'dynamic' && $requests[0]['conditional_body']
+        && array_column($requests[0]['evidence'], 'line') === [2, 3, 5],
+    'curl handles are forgotten after a conditional replacement' => ($requests[1]['destination'] ?? null) === 'unknown'
+        && !isset($requests[1]['method']),
+    'file behavior includes append and open evidence' => ($stream['mode'] ?? null) === 'append'
+        && $stream['destination'] === 'dynamic' && $stream['evidence'][0]['line'] === 8
+        && ($write['mode'] ?? null) === 'append',
+    'named callback and update removal have evidence' => isset($byKind['plugin_list_remove'][0]['evidence'][0])
+        && isset($byKind['plugin_updates_remove'][0]['evidence'][0]),
+    'generic hooks and option reads are contextual' => isset($byKind['hook'], $byKind['option_read'])
+        && in_array('hook', CallFindings::CONTEXT_KINDS, true)
+        && in_array('option_read', CallFindings::CONTEXT_KINDS, true)
+        && !in_array('plugin_list_remove', CallFindings::CONTEXT_KINDS, true),
 ];

@@ -2,6 +2,7 @@
 
 use PHPDeobfuscator\Pipeline;
 use PHPDeobfuscator\Analysis\ReadableCode;
+use PHPDeobfuscator\Analysis\CallFindings;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 require __DIR__ . '/report.php';
@@ -40,6 +41,10 @@ function analyzeSource(string $source, callable $emit): void
             $preview['changes'] = [];
         }
 
+        $context = array_filter($behaviors, static fn(array $group): bool =>
+            in_array($group['kind'], CallFindings::CONTEXT_KINDS, true)
+        );
+        $behaviors = array_diff_key($behaviors, $context);
         $emit([
             'result' => [
                 'code' => $code,
@@ -49,6 +54,8 @@ function analyzeSource(string $source, callable $emit): void
                 'callCount' => count($calls),
                 'behaviors' => reportGroups($behaviors),
                 'behaviorCount' => count($behaviors),
+                'context' => reportGroups($context),
+                'contextCount' => count($context),
                 'alertCount' => count($alerts),
                 'limitedLocations' => $limitedLocations,
             ],
