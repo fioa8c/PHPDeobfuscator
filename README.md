@@ -138,7 +138,7 @@ After deobfuscation, the optional analysis pass scans the deobfuscated AST and l
 - **Sinks** — calls to dangerous PHP primitives, grouped by category: `code_exec` (`eval`, `assert`, `preg_replace` with `/e`, …), `os_exec` (`system`, `exec`, backticks, …), `dynamic_inc` (`include`/`require` with non-literal arg), `dispatch` (variable function/method/`new`), `deser` (`unserialize`), `file_write` (`file_put_contents`, `unlink`, …), `network` (`curl_exec`, `fsockopen`, …), `mail`, `header_inj` (`header()` with non-literal arg), and `obfusc` (`base64_decode`, `gzinflate`, `pack`, …).
 - **Context** — every finding is tagged `auto-exec` (runs at script load) or `in-function:<qualified-name>` (only runs if that function is invoked).
 
-The analysis is a purely syntactic scan — it does not track data flow from sources to sinks. Use the report to find candidate lines worth reading; verify exploitability by hand.
+The report uses best-effort taint tracking to flag sinks that receive data from known sources, including through simple assignments and some user-defined function returns. The analysis follows source order, so branches can cause it to miss real flows or flag flows that never run. Verify reported flows and exploitability by hand.
 
 ## Examples
 

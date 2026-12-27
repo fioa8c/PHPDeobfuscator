@@ -15,4 +15,4 @@ The first release as PHPry builds on [PHPDeobfuscator](https://github.com/simon8
 
 Extract the release source, run `composer install` in the project directory, then run `php index.php -f input.php`. See the [README](README.md) for Docker and reporting options.
 
-The security report scans syntax. It does not track data flow from sources to sinks. Dynamic evaluation is opt-in. Nested `eval` capture requires the separate `php-eval-hook` extension.
+The security report includes best-effort taint tracking through simple assignments and some function returns. Dynamic evaluation is opt-in. Nested `eval` capture requires the separate `php-eval-hook` extension.
