@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="phpry-api" content="./analyze.php">
+    <title>PHPry · Análise de PHP</title>
+    <link rel="stylesheet" href="./style.css">
+    <script src="./app.js" type="module"></script>
+</head>
+<body>
+    <header class="shell">
+        <div class="frame brand">
+            <span class="wordmark"><span class="mark" aria-hidden="true">&lt;?</span> PHPry</span>
+            <a href="https://github.com/fioa8c/PHPry">Código-fonte</a>
+        </div>
+    </header>
+    <main class="frame">
+        <form id="analysis">
+            <div class="titlebar">
+                <div>
+                    <h1>Análise de PHP</h1>
+                    <p>Cole um trecho com a tag de abertura ou abra um arquivo PHP.</p>
+                </div>
+                <div class="actions">
+                    <button type="button" id="example">Carregar exemplo</button>
+                    <button type="button" id="choose-file">Abrir arquivo</button>
+                    <input type="file" id="file" accept=".php,.phtml,.inc,.txt" hidden>
+                    <button class="primary" id="submit">Analisar código</button>
+                </div>
+            </div>
+            <ol class="stages" aria-label="Etapas da análise">
+                <li data-stage="parse">Ler código</li>
+                <li data-stage="decode">Decodificar</li>
+                <li data-stage="inspect">Identificar riscos</li>
+            </ol>
+            <p id="status" role="status" class="status">Pronto para analisar. Limite de 256 KiB por arquivo.</p>
+            <div class="panes">
+                <section class="panel" aria-labelledby="original-title">
+                    <div class="panel-heading">
+                        <h2 id="original-title"><label for="source">Código original</label></h2>
+                        <div class="panel-actions">
+                            <span id="filename">Trecho PHP</span>
+                            <button type="button" id="edit-original" hidden>Editar</button>
+                        </div>
+                    </div>
+                    <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" placeholder="&lt;?php"></textarea>
+                    <pre id="original-output" aria-labelledby="original-title" tabindex="0" hidden><code id="original-code"></code></pre>
+                </section>
+                <section class="panel" aria-labelledby="decoded-title">
+                    <div class="panel-heading">
+                        <h2 id="decoded-title">Código decodificado</h2>
+                        <button type="button" id="copy" disabled>Copiar código</button>
+                    </div>
+                    <p id="empty-output" class="empty">O resultado da análise aparece aqui.</p>
+                    <pre id="output" aria-labelledby="decoded-title" tabindex="0" hidden><code id="decoded-code"></code></pre>
+                </section>
+            </div>
+            <p id="diff-summary" class="diff-summary" hidden>
+                <span class="diff-key before">Alterado no original</span>
+                <span class="diff-key after">Alterado no decodificado</span>
+                <span id="inferred-changes"></span>
+            </p>
+        </form>
+        <section id="behavior-panel" class="panel risks" aria-labelledby="behavior-title" hidden>
+            <div class="panel-heading">
+                <h2 id="behavior-title">Comportamento identificado</h2>
+                <span id="behavior-count"></span>
+            </div>
+            <ul class="report-list" id="behaviors"></ul>
+        </section>
+        <section class="panel risks" aria-labelledby="risks-title">
+            <div class="panel-heading">
+                <h2 id="risks-title">Alertas de risco</h2>
+                <span id="alert-count"></span>
+            </div>
+            <p id="risk-status" class="empty">As sugestões de revisão aparecem após a análise estática.</p>
+            <ul class="report-list" id="alerts"></ul>
+        </section>
+        <details id="call-panel" class="panel risks" hidden>
+            <summary class="call-heading">Destinos de chamadas indiretas <span id="call-count"></span></summary>
+            <p class="empty">Destinos inferidos a partir dos valores disponíveis na inicialização do código.</p>
+            <ul class="report-list" id="calls"></ul>
+        </details>
+    </main>
+</body>
+</html>

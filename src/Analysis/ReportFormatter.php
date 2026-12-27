@@ -99,12 +99,17 @@ class ReportFormatter
 
     public function formatJson(Findings $f, string $filename = 'input.php'): string
     {
+        return json_encode($this->formatArray($f, $filename), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function formatArray(Findings $f, string $filename = 'input.php'): array
+    {
         $sinks = [];
         $errors = [];
         foreach ($f->sortedSinks() as $s) {
             if ($s->kind === 'meta') $errors[] = $s; else $sinks[] = $s;
         }
-        $payload = [
+        return [
             'version' => 1,
             'filename' => $filename,
             'sources' => array_map([$this, 'findingToArray'], $f->sortedSources()),
@@ -117,7 +122,6 @@ class ReportFormatter
                 'categories_present' => $f->categoriesPresent(),
             ],
         ];
-        return json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     }
 
     private function findingToArray(Finding $f): array

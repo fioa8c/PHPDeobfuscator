@@ -1,0 +1,11 @@
+*
+!composer.json
+!src/
+!src/**
+!web/
+!web/report.php
+!web/worker.php
+!web/public/
+!web/public/analyze.php
+!web/deploy/
+!web/deploy/**

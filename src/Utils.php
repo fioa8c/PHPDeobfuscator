@@ -93,7 +93,7 @@ class Utils
         return $name->getAttribute(AttrName::RESOLVED_FUNCTION, $name->toLowerString());
     }
 
-    public static function hasPositionalArguments(Expr\FuncCall $call): bool
+    public static function hasPositionalArguments(Expr\CallLike $call): bool
     {
         foreach ($call->args as $arg) {
             if (!($arg instanceof Node\Arg) || $arg->name !== null || $arg->unpack || $arg->byRef) {

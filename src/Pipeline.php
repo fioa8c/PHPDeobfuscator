@@ -9,14 +9,20 @@ namespace PHPDeobfuscator;
 class Pipeline
 {
     /** @return array{0: array, 1: string} [$tree, $code] */
-    public static function deobfuscate($code, $filename, $dumpOrig = false, $stripComments = false, $executePure = false, $removeDeadCode = false, $renameVars = false)
+    public static function deobfuscate($code, $filename, $dumpOrig = false, $stripComments = false, $executePure = false, $removeDeadCode = false, $renameVars = false, ?callable $onStage = null)
     {
         $deobf = new Deobfuscator($dumpOrig, false, $stripComments, $executePure, null, $removeDeadCode, $renameVars);
         $cwd = '/var/www/html/';
         $virtualPath = $cwd . basename($filename);
         $deobf->getFilesystem()->write($virtualPath, $code);
         $deobf->setCurrentFilename($virtualPath);
+        if ($onStage !== null) {
+            $onStage('parse');
+        }
         $tree = $deobf->parse($code);
+        if ($onStage !== null) {
+            $onStage('decode');
+        }
         $tree = $deobf->deobfuscate($tree);
         $newCode = $deobf->prettyPrint($tree);
         return array($tree, $newCode);

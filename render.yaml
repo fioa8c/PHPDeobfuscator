@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: phpry-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./web/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health.txt
+    envVars:
+      - key: PORT
+        value: 8080
+      - key: PHPRY_WEB_ORIGIN
+        value: https://fioa8c.github.io

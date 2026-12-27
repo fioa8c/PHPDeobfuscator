@@ -242,6 +242,11 @@ foreach ($readCases as $i => $case) {
     }
 }
 
+foreach (require __DIR__ . '/tests/static-calls.php' as $name => $passed) {
+    echo 'Test ' . $name . ($passed ? " pass\n" : " failed\n");
+    $failures += (int) !$passed;
+}
+
 if ($failures > 0) {
     echo "\n$failures case(s) failed\n";
     exit(1);

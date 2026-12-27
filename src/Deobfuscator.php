@@ -176,7 +176,7 @@ class Deobfuscator
         $tree = null;
         $reparseError = null;
         try {
-            $tree = $this->parser->parse($deobfuscatedCode);
+            $tree = $this->parse($deobfuscatedCode);
             if ($tree === null) {
                 $reparseError = 'parser returned null';
             }

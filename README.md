@@ -28,7 +28,7 @@ Requires PHP 8.0+ and [Composer](https://getcomposer.org/).
 Install [fioa8c/phpry](https://packagist.org/packages/fioa8c/phpry) from your Composer project root:
 
 ```sh
-composer require fioa8c/phpry:0.1.0
+composer require fioa8c/phpry:0.1.1
 ```
 
 Run PHPry from the same directory:
@@ -146,7 +146,28 @@ only needs to write to `/tmp`, which the tmpfs already provides.
 
 ### Web Server
 
-`index.php` outputs a simple textarea to paste the PHP code into. Deobfuscated code is printed when the form is submitted. The optional `?analyze=text|json|both` query parameter appends a security-analysis report to the response (mirrors the CLI `-a`/`-j` flags).
+Start the web interface locally on macOS or Linux with PHP CLI and Composer:
+
+```sh
+composer install
+php -S 127.0.0.1:8080 -t web/public
+```
+
+Open [PHPry on localhost](http://127.0.0.1:8080). Paste PHP or choose a UTF-8 file (up to 256 KiB). The comparison aligns both versions and highlights edits. In the decoded view, supported indirect calls show their inferred function names and constant helper results can appear as literals. Open a group to review similar findings and jump to their lines in either view. The web report also lists inferred indirect call targets and select WordPress behaviors, such as remote requests and callbacks that modify administrative lists.
+
+The call inspector models a limited set of expressions, simple static helpers, bounded loops and lookup tables initialized near the top of the file. It infers targets from that initialization state and leaves unsupported expressions unresolved. Behavioral findings describe what the code can do under the inferred targets. Some decoded `eval` blocks use a display syntax that cannot be parsed as PHP, so their findings may have no exact line link.
+
+For a public deployment, use `web/public` as the document root and run the PHP service as an unprivileged user in an isolated environment with outbound network access disabled. Keep request bodies out of logs, limit concurrent requests and disable response buffering for `analyze.php` so progress events reach the browser as the analyzer emits them. The endpoint already limits input and output sizes, worker memory and analysis time.
+
+### Online deployment
+
+The [GitHub Pages workflow](.github/workflows/pages.yml) publishes the static frontend. Set **Settings → Pages → Source** to **GitHub Actions**. It only publishes the frontend assets, including when the API URL is still pending.
+
+For the PHP API, deploy [render.yaml](render.yaml) as a Render Blueprint. It builds the image in [web/Dockerfile](web/Dockerfile) on the free plan. The image serves only the analysis and health endpoints, runs as `www-data`, and uses a Linux seccomp filter to deny network access to the analysis subprocess. Its `PHPRY_WEB_ORIGIN` must match the Pages origin, such as `https://fioa8c.github.io`, without the repository path or trailing slash.
+
+Once the API is healthy, set the GitHub Actions repository variable `PHPRY_API_URL` to its public HTTPS URL ending in `/analyze.php` and run **Deploy PHPry to GitHub Pages**. The Render free service can take about a minute to start after inactivity. See the [GitHub Pages deployment guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) and [Render free plan documentation](https://render.com/docs/free).
+
+The form in the root `index.php` remains available for existing integrations. The optional `?analyze=text|json|both` query parameter appends a security-analysis report (mirrors the CLI `-a`/`-j` flags).
 
 ## Security analysis
 

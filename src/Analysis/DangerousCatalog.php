@@ -39,6 +39,9 @@ class DangerousCatalog
         'pfsockopen'        => 'network',
         'stream_socket_client' => 'network',
         'socket_create'     => 'network',
+        'wp_remote_get'     => 'network',
+        'wp_remote_post'    => 'network',
+        'wp_remote_request' => 'network',
         // mail
         'mail'              => 'mail',
         // header_inj
