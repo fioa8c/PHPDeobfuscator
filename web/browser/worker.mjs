@@ -9,7 +9,7 @@ async function unpack(name) {
     return new Response(response.body.pipeThrough(new DecompressionStream('gzip')));
 }
 
-self.addEventListener('message', async ({ data: source }) => {
+self.addEventListener('message', async ({ data: { source, largeInput } }) => {
     try {
         const [wasmBinary, files] = await Promise.all([
             unpack('runtime.wasm.gz').then(response => response.arrayBuffer()),
@@ -21,7 +21,7 @@ self.addEventListener('message', async ({ data: source }) => {
             allow_url_include: '0',
             display_errors: '0',
             log_errors: '0',
-            memory_limit: '192M',
+            memory_limit: largeInput ? '512M' : '192M',
             output_buffering: '0',
             short_open_tag: '0',
         });

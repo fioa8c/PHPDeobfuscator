@@ -21,22 +21,31 @@ const riskStatus = document.querySelector('#risk-status');
 const alerts = document.querySelector('#alerts');
 const alertCount = document.querySelector('#alert-count');
 const steps = [...document.querySelectorAll('[data-stage]')];
-const maxBytes = 256 * 1024;
-const maxLines = 20001;
+const inputLimits = {
+    browser: { bytes: 2 * 1024 * 1024, lines: 120000, label: '2 MiB e 120.000 linhas' },
+    server: { bytes: 256 * 1024, lines: 20001, label: '256 KiB e 20.001 linhas' },
+};
+const originalPreviewLines = 20001;
 const apiEndpoint = document.querySelector('meta[name="phpry-api"]').content;
 const browserWorker = document.querySelector('meta[name="phpry-browser-worker"]')?.content;
 const mode = document.querySelector('#analysis-mode');
 const browserAvailable = Boolean(browserWorker && globalThis.Worker && globalThis.WebAssembly && globalThis.DecompressionStream);
 mode.value = browserAvailable ? 'browser' : 'server';
 mode.hidden = !(browserAvailable && apiEndpoint);
+let localFile;
 
 function readyMessage() {
     if (mode.value === 'browser') {
-        return 'A análise roda neste navegador. Limite de 256 KiB por arquivo.';
+        const encoding = localFile?.notUtf8 ? ' A visualização substitui bytes inválidos em UTF-8.' : '';
+        return 'A análise roda neste navegador. Limite de ' + inputLimits.browser.label + '.' + encoding;
     }
     return apiEndpoint
         ? 'O código será enviado à API. Limite de 256 KiB por arquivo.'
         : 'A API de análise ainda está aguardando configuração.';
+}
+
+function inputLimitMessage(limits) {
+    return 'Use até ' + limits.label + ' por análise.';
 }
 const behaviorPanel = document.querySelector('#behavior-panel');
 const behaviors = document.querySelector('#behaviors');
@@ -94,7 +103,6 @@ const behaviorLabels = {
 };
 const errors = {
     empty: 'Cole um trecho ou abra um arquivo PHP.',
-    input_limit: 'Use até 256 KiB e 20.001 linhas por análise.',
     output_limit: 'O código decodificado excedeu o limite de saída. Analise um trecho menor.',
     timeout: 'A análise excedeu o limite de tempo. Tente um trecho menor.',
     analysis_failed: 'Não foi possível concluir a análise do código.',
@@ -162,7 +170,8 @@ function lockInput(locked) {
     example.disabled = locked;
 }
 
-function replaceSource(code, name) {
+function replaceSource(code, name, selectedLocalFile = undefined) {
+    localFile = selectedLocalFile;
     resetResults();
     source.value = code;
     filename.textContent = name;
@@ -206,8 +215,8 @@ function makeLine(text, index, style, span, inferred) {
 }
 
 function renderComparison(original, rewritten, changes) {
-    const before = original.split(/\r\n?|\n/);
-    const after = rewritten.split(/\r\n?|\n/);
+    const before = original.split(/\r?\n/, originalPreviewLines);
+    const after = rewritten.split(/\r?\n/);
     const inferred = new Set(changes.map(change => change.line));
     const fragments = [document.createDocumentFragment(), document.createDocumentFragment()];
     codeLines = { original: [], decoded: [] };
@@ -354,7 +363,8 @@ function renderBehavior(group, lineCounts) {
 
 function renderResult(result) {
     decoded = result.code;
-    const lineCounts = renderComparison(source.value, decoded, result.changes ?? []);
+    const original = localFile?.text ?? source.value;
+    const lineCounts = renderComparison(original, decoded, result.changes ?? []);
     copy.disabled = Boolean(result.codeTruncated);
     const ordered = [...result.alerts].sort((a, b) => describe(b).priority - describe(a).priority);
     alerts.replaceChildren(...ordered.map(finding => renderAlert(finding, lineCounts)));
@@ -391,7 +401,12 @@ function renderResult(result) {
         riskStatus.hidden = messages.length === 0;
     }
     showProgress('done');
-    setStatus(result.codeTruncated ? 'Prévia parcial do código decodificado.' : 'Análise concluída.');
+    const messages = [result.codeTruncated ? 'Prévia parcial do código decodificado.' : 'Análise concluída.'];
+    if (original.split('\n', originalPreviewLines + 1).length > originalPreviewLines) {
+        messages.push('A comparação mostra as primeiras 20.001 linhas do original.');
+    }
+    if (localFile?.notUtf8) messages.push('A análise usou os bytes originais do arquivo.');
+    setStatus(messages.join(' '));
 }
 
 async function* readEvents(stream) {
@@ -438,7 +453,7 @@ async function* serverEvents(bytes) {
     }
 }
 
-async function* browserEvents(bytes) {
+async function* browserEvents(bytes, largeInput) {
     const worker = new Worker(browserWorker, { type: 'module' });
     let failure;
     let timeout;
@@ -457,14 +472,14 @@ async function* browserEvents(bytes) {
             worker.onmessage = ({ data }) => {
                 if (data.type === 'ready') {
                     clearTimeout(timeout);
-                    timeout = setTimeout(() => stop('timeout'), 12000);
+                    timeout = setTimeout(() => stop('timeout'), largeInput ? 45000 : 12000);
                 } else if (data.type === 'stdout') {
                     controller.enqueue(data.value);
                 } else {
                     stop(data.error);
                 }
             };
-            worker.postMessage(bytes, [bytes.buffer]);
+            worker.postMessage({ source: bytes, largeInput }, [bytes.buffer]);
         },
     });
     try {
@@ -486,19 +501,27 @@ form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
     resetResults();
-    const code = source.value;
-    const bytes = new TextEncoder().encode(code);
-    if (!code.trim() || bytes.length > maxBytes || code.split('\n', maxLines + 1).length > maxLines) {
-        setStatus(errors[code.trim() ? 'input_limit' : 'empty'], true);
+    const inBrowser = mode.value === 'browser';
+    const limits = inputLimits[mode.value];
+    if (!inBrowser && localFile?.notUtf8) {
+        setStatus(errors.encoding, true);
+        return;
+    }
+    const code = localFile?.text ?? source.value;
+    const bytes = localFile?.bytes.slice() ?? new TextEncoder().encode(code);
+    const lines = code.split('\n', limits.lines + 1).length;
+    const empty = code.trim() === '';
+    if (empty || bytes.length > limits.bytes || lines > limits.lines) {
+        setStatus(empty ? errors.empty : inputLimitMessage(limits), true);
         return;
     }
 
     lockInput(true);
-    const inBrowser = mode.value === 'browser';
+    const largeInput = bytes.length > inputLimits.server.bytes || lines > inputLimits.server.lines;
     setStatus(inBrowser ? 'Preparando o analisador no navegador…' : 'Enviando código…');
     try {
         let terminal;
-        for await (const record of inBrowser ? browserEvents(bytes) : serverEvents(bytes)) {
+        for await (const record of inBrowser ? browserEvents(bytes, largeInput) : serverEvents(bytes)) {
             if (record.stage) {
                 showProgress(record.stage);
             } else {
@@ -510,7 +533,8 @@ form.addEventListener('submit', async event => {
         } else {
             showProgress(null);
             const syntax = terminal?.line > 0 ? 'Erro de sintaxe na linha ' + terminal.line + '.' : 'Erro de sintaxe no código PHP.';
-            setStatus(terminal?.error === 'syntax' ? syntax : (errors[terminal?.error] ?? errors.analysis_failed), true);
+            const failure = terminal?.error === 'input_limit' ? inputLimitMessage(limits) : errors[terminal?.error];
+            setStatus(terminal?.error === 'syntax' ? syntax : (failure ?? errors.analysis_failed), true);
         }
     } catch {
         showProgress(null);
@@ -528,14 +552,25 @@ file.addEventListener('change', async () => {
     const selected = file.files[0];
     file.value = '';
     if (!selected) return;
-    if (selected.size > maxBytes) {
-        setStatus(errors.input_limit, true);
+    const limits = inputLimits[mode.value];
+    if (selected.size > limits.bytes) {
+        setStatus(inputLimitMessage(limits), true);
         return;
     }
     lockInput(true);
     try {
-        const contents = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await selected.arrayBuffer());
-        replaceSource(contents, selected.name);
+        const bytes = new Uint8Array(await selected.arrayBuffer());
+        const inBrowser = mode.value === 'browser';
+        let text;
+        let notUtf8 = false;
+        try {
+            text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch (error) {
+            if (!inBrowser) throw error;
+            text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+            notUtf8 = true;
+        }
+        replaceSource(text, selected.name, inBrowser ? { text, bytes, notUtf8 } : undefined);
     } catch {
         setStatus(errors.encoding, true);
     } finally {
@@ -543,6 +578,7 @@ file.addEventListener('change', async () => {
     }
 });
 source.addEventListener('input', () => {
+    localFile = undefined;
     filename.textContent = 'Trecho PHP';
     resetResults();
     setStatus(readyMessage());
