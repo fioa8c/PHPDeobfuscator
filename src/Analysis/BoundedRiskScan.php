@@ -23,7 +23,7 @@ final class BoundedRiskScan
             if (++$visited % self::BATCH_NODES === 0) {
                 self::flush($visitor, $emit);
             }
-        }, $visitor->leaveNode(...), $remaining);
+        }, [$visitor, 'leaveNode'], $remaining);
         self::flush($visitor, $emit);
         return ['nodesLimited' => $nodesLimited, 'flowLimited' => $visitor->flowLimited()];
     }
