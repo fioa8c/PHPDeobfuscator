@@ -34,7 +34,8 @@ function addOccurrence(array &$groups, array $finding, ?string $panel, int $line
     $groups[$key]['views'][$view] = ($groups[$key]['views'][$view] ?? 0) + 1;
 }
 
-function inspectRiskParts(array $tree, ?string $panel, array &$alerts): bool
+/** @return array{nodesLimited: bool, flowLimited: bool} */
+function inspectRiskParts(array $tree, ?string $panel, array &$alerts): array
 {
     return BoundedRiskScan::inspect($tree, static function (Finding $finding) use ($panel, &$alerts): void {
         addOccurrence($alerts, [

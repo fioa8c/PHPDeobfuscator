@@ -19,15 +19,15 @@ function analyzeSource(string $source, callable $emit): void
             return;
         }
         $originalAlerts = [];
-        $originalScanLimited = false;
+        $originalCoverage = [];
         [$tree, $code] = Pipeline::deobfuscate(
             $source,
             'sample.php',
             onStage: static function (string $stage) use ($emit): void {
                 $emit(['stage' => $stage]);
             },
-            onParsed: static function (array $tree) use (&$originalAlerts, &$originalScanLimited): void {
-                $originalScanLimited = inspectRiskParts($tree, 'original', $originalAlerts);
+            onParsed: static function (array $tree) use (&$originalAlerts, &$originalCoverage): void {
+                $originalCoverage = inspectRiskParts($tree, 'original', $originalAlerts);
             }
         );
 
@@ -37,6 +37,7 @@ function analyzeSource(string $source, callable $emit): void
         // Reuse both ASTs when reparsing the complete views would be too expensive.
         $inspectionPartial = $codeTruncated || strlen($source) > MAX_INSPECT_SOURCE_BYTES;
         $inspectionBudgetReached = false;
+        $inspectionFlowLimited = false;
         $alerts = [];
         $calls = [];
         $behaviors = [];
@@ -45,7 +46,9 @@ function analyzeSource(string $source, callable $emit): void
         if ($inspectionPartial) {
             $alerts = $originalAlerts;
             // Decoded AST attributes still refer to input positions, not the printed preview.
-            $inspectionBudgetReached = inspectRiskParts($tree, null, $alerts) || $originalScanLimited;
+            $decodedCoverage = inspectRiskParts($tree, null, $alerts);
+            $inspectionBudgetReached = $decodedCoverage['nodesLimited'] || $originalCoverage['nodesLimited'];
+            $inspectionFlowLimited = $decodedCoverage['flowLimited'] || $originalCoverage['flowLimited'];
             $limitedLocations = true;
         } else {
             unset($originalAlerts);
@@ -88,6 +91,7 @@ function analyzeSource(string $source, callable $emit): void
                 'inspectionSkipped' => false,
                 'inspectionPartial' => $inspectionPartial,
                 'inspectionBudgetReached' => $inspectionBudgetReached,
+                'inspectionFlowLimited' => $inspectionFlowLimited,
             ],
         ]);
     } catch (PhpParser\Error $error) {

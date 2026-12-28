@@ -45,7 +45,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     private array $nameStack = [];
 
-    public function __construct(private bool $trackTaint = true)
+    private bool $flowLimited = false;
+
+    public function __construct(private ?int $flowBudget = null, private bool $reportSources = true)
     {
         $this->findings = new Findings();
     }
@@ -53,6 +55,11 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     public function getFindings(): Findings
     {
         return $this->findings;
+    }
+
+    public function flowLimited(): bool
+    {
+        return $this->flowLimited;
     }
 
     public function takeFindings(): Findings
@@ -74,22 +81,27 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     public function beforeTraverse(array $nodes)
     {
-        if (!$this->trackTaint) {
-            return null;
-        }
+        // Give the reporting pass its own flow budget even if summaries reach theirs.
+        $reportBudget = $this->flowBudget;
         for ($iter = 0; $iter < 8; $iter++) {
             $this->taintStack = [[]];
             $this->returnFrameStack = [];
             $changed = false;
-            foreach ($nodes as $node) {
-                if ($node instanceof Node) {
-                    $this->walkReturnTaint($node, $changed);
+            $limited = AstWalk::walk($nodes, function (Node $node) use (&$changed): void {
+                $this->enterReturnTaint($node, $changed);
+            }, function (Node $node): void {
+                if ($node instanceof Node\FunctionLike) {
+                    array_pop($this->taintStack);
+                    array_pop($this->returnFrameStack);
                 }
-            }
-            if (!$changed) {
+            }, $this->flowBudget);
+            $this->flowLimited = $this->flowLimited || $limited;
+            if ($limited || !$changed) {
                 break;
             }
         }
+        $this->flowLimited = $this->flowLimited || $iter === 8;
+        $this->flowBudget = $reportBudget;
         // Leave the scope stacks pristine for the real traversal.
         $this->taintStack = [[]];
         $this->frameStack = [];
@@ -98,28 +110,15 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         return null;
     }
 
-    /**
-     * Recursive mirror of enter/leave for the pre-pass: maintains the per-scope
-     * taint map via recordTaint() and records the taint of each `return`
-     * expression against the enclosing free function.
-     */
-    private function walkReturnTaint(Node $node, bool &$changed): void
+    private function enterReturnTaint(Node $node, bool &$changed): void
     {
-        $isFunc = $node instanceof Stmt\Function_;
-        $isScope = $isFunc
-            || $node instanceof Stmt\ClassMethod
-            || $node instanceof Expr\Closure
-            || $node instanceof Expr\ArrowFunction;
-
-        if ($isScope) {
+        if ($node instanceof Node\FunctionLike) {
             $this->taintStack[] = [];
-            $this->returnFrameStack[] = $isFunc ? strtolower($node->name->toString()) : null;
+            $this->returnFrameStack[] = $node instanceof Stmt\Function_ ? strtolower($node->name->toString()) : null;
         }
 
-        // Same straight-line forward propagation the main pass uses.
         $this->recordTaint($node);
-
-        if ($node instanceof Stmt\Return_ && $node->expr !== null && !empty($this->returnFrameStack)) {
+        if ($node instanceof Stmt\Return_ && $node->expr !== null) {
             $fn = end($this->returnFrameStack);
             if (is_string($fn)) {
                 $labels = [];
@@ -131,24 +130,6 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                     }
                 }
             }
-        }
-
-        foreach ($node->getSubNodeNames() as $sub) {
-            $child = $node->$sub;
-            if ($child instanceof Node) {
-                $this->walkReturnTaint($child, $changed);
-            } elseif (is_array($child)) {
-                foreach ($child as $c) {
-                    if ($c instanceof Node) {
-                        $this->walkReturnTaint($c, $changed);
-                    }
-                }
-            }
-        }
-
-        if ($isScope) {
-            array_pop($this->taintStack);
-            array_pop($this->returnFrameStack);
         }
     }
 
@@ -181,8 +162,8 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             $this->taintStack[] = [];
         }
 
-        if ($this->trackTaint) {
-            $this->recordTaint($node);
+        $this->recordTaint($node);
+        if ($this->reportSources) {
             $this->detectSource($node);
         }
         $this->detectSink($node);
@@ -245,9 +226,14 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     private function collectTaint(?Node $node, array &$found): void
     {
-        if ($node === null) {
-            return;
-        }
+        $limited = AstWalk::walk([$node], function (Node $child) use (&$found): bool {
+            return $this->collectNodeTaint($child, $found);
+        }, remaining: $this->flowBudget);
+        $this->flowLimited = $this->flowLimited || $limited;
+    }
+
+    private function collectNodeTaint(Node $node, array &$found): bool
+    {
         if ($node instanceof Expr\Variable && is_string($node->name)) {
             static $superglobals = [
                 '_GET' => '$_GET', '_POST' => '$_POST', '_REQUEST' => '$_REQUEST',
@@ -256,10 +242,10 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             ];
             if (isset($superglobals[$node->name])) {
                 $found[$superglobals[$node->name]] = true;
-                return;
+                return false;
             }
             $found += $this->currentTaint()[$node->name] ?? [];
-            return;
+            return false;
         }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name) {
             $fn = strtolower($node->name->toString());
@@ -287,23 +273,8 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 }
             }
         }
-        // Do not cross into a nested scope's body.
-        if ($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction
-            || $node instanceof Stmt\Function_ || $node instanceof Stmt\ClassMethod) {
-            return;
-        }
-        foreach ($node->getSubNodeNames() as $sub) {
-            $child = $node->$sub;
-            if ($child instanceof Node) {
-                $this->collectTaint($child, $found);
-            } elseif (is_array($child)) {
-                foreach ($child as $c) {
-                    if ($c instanceof Node) {
-                        $this->collectTaint($c, $found);
-                    }
-                }
-            }
-        }
+        // Nested function-like bodies have their own scope.
+        return !($node instanceof Node\FunctionLike);
     }
 
     /**
@@ -315,9 +286,6 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     private function taintNote(...$exprs): ?string
     {
-        if (!$this->trackTaint) {
-            return null;
-        }
         $found = [];
         foreach ($exprs as $e) {
             if ($e instanceof Node) {
@@ -472,10 +440,8 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 if ($note === self::SKIP) {
                     return;
                 }
-                if ($this->trackTaint) {
-                    $argExprs = array_map(fn($a) => $a->value, $node->args);
-                    $note = self::mergeNote($note, $this->taintNote(...$argExprs));
-                }
+                $argExprs = array_map(fn($a) => $a->value, $node->args);
+                $note = self::mergeNote($note, $this->taintNote(...$argExprs));
                 $this->findings->addSink(new Finding(
                     'sink',
                     $category,

@@ -96,15 +96,16 @@ $requests = $byKind['curl_transfer'] ?? [];
 $stream = $byKind['stream_write'][0] ?? [];
 $write = $byKind['file_write'][0] ?? [];
 
-$deepSource = "<?php\nfunction deep_fixture() {\n    file_put_contents('test.txt', '')"
-    . str_repeat(" . 'x'", 512) . ";\n}\nunlink('test.txt');";
+$deepSource = "<?php\nfunction deep_fixture() {\n    file_put_contents('test.txt', \$_POST['body']"
+    . str_repeat(" . 'x'", 512) . ");\n}\nunlink('test.txt');";
 $deepAlerts = [];
 $deepLimited = inspectRiskParts($analyzer->parse($deepSource), 'original', $deepAlerts);
 $deepAlerts = reportGroups($deepAlerts);
 
 return [
-    'partial risk scan visits deep expressions and preserves scope' => !$deepLimited
+    'partial risk scan traces deep expressions and preserves scope' => $deepLimited === ['nodesLimited' => false, 'flowLimited' => false]
         && array_column($deepAlerts, 'label') === ['file_put_contents', 'unlink']
+        && $deepAlerts[0]['note'] === 'tainted by $_POST'
         && array_column(array_column($deepAlerts, 'locations'), 0) === [
             ['panel' => 'original', 'line' => 3, 'context' => 'in-function:deep_fixture'],
             ['panel' => 'original', 'line' => 5, 'context' => 'auto-exec'],

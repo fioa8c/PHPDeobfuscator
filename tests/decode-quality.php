@@ -97,6 +97,15 @@ $hiddenWrites = array_column($hidden['alerts'] ?? [], null, 'label')['file_put_c
 $checks['decode quality / risk exposed by decoding is reported without a guessed line'] =
     ($hiddenWrites['views'] ?? []) === ['unlocated' => 1] && ($hiddenWrites['locations'] ?? null) === [];
 
+$flow = webAnalysis('$input = request_value();' . str_repeat('echo 0;', 1500)
+    . 'echo str_repeat("x", 1100000); file_put_contents("test.txt", $input);'
+    . 'function request_value() { return $_POST["body"]; }');
+$flowWrite = array_column($flow['alerts'] ?? [], null, 'label')['file_put_contents'] ?? [];
+$checks['decode quality / partial scan follows assignments and forward returns across batches'] =
+    ($flow['codeTruncated'] ?? false) && ($flow['inspectionFlowLimited'] ?? true) === false
+    && ($flowWrite['note'] ?? null) === 'tainted by $_POST'
+    && ($flowWrite['views'] ?? []) === ['original' => 1, 'unlocated' => 1];
+
 $manyLines = webAnalysis('function fixture() {' . str_repeat('echo 0;', 21000) . 'file_put_contents("test.txt", "");}');
 $checks['decode quality / decoded preview respects the line limit'] =
     ($manyLines['codeTruncated'] ?? false) && substr_count($manyLines['code'], "\n") === 19999;
