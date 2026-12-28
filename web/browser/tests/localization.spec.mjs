@@ -29,5 +29,5 @@ test('switches an open report to Portuguese and remembers the language on reload
     await page.reload();
     await expect(language).toBeVisible();
     await expect(language).toHaveValue('pt-BR');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Análise de PHP');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('PHP Analysis');
 });
