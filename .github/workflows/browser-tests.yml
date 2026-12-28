@@ -1,0 +1,36 @@
+name: Browser tests
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  localization:
+    name: Browser localization
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: composer:v2
+      - name: Install browser analyzer dependencies
+        run: |
+          composer install --no-dev --no-interaction --prefer-dist --no-progress
+          npm --prefix web/browser ci --no-audit --no-fund
+      - name: Package static frontend
+        run: npm --prefix web/browser run build
+      - name: Install Chromium for browser tests
+        run: npm --prefix web/browser exec -- playwright install --with-deps --only-shell chromium
+      - name: Run browser tests
+        run: npm --prefix web/browser test
