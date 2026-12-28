@@ -373,6 +373,12 @@ function renderResult(result) {
     calls.replaceChildren(...result.calls.map(group => renderGroup(group, lineCounts, '', group.target)));
     if (result.inspectionSkipped) {
         riskStatus.textContent = 'A inspeção de riscos foi omitida porque o código excedeu o limite de análise.';
+    } else if (result.inspectionPartial) {
+        const messages = ['Inspeção parcial. Foram verificadas chamadas e construções de risco, sem rastrear fluxos de dados.'];
+        if (result.inspectionBudgetReached) messages.push('O limite de análise deixou trechos sem inspeção.');
+        if (result.alertCount === 0) messages.push('Nenhum alerta nos trechos inspecionados.');
+        if (result.alertCount > ordered.length) messages.push('Exibindo ' + ordered.length + ' grupos de alertas.');
+        riskStatus.textContent = messages.join(' ');
     } else if (result.alertCount === 0) {
         riskStatus.textContent = result.limitedLocations
             ? 'A análise do código decodificado teve cobertura limitada.'

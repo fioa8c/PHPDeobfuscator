@@ -18,26 +18,37 @@ function analyzeSource(string $source, callable $emit): void
             $emit(['error' => 'no_php']);
             return;
         }
+        $originalAlerts = [];
+        $originalScanLimited = false;
         [$tree, $code] = Pipeline::deobfuscate(
             $source,
             'sample.php',
             onStage: static function (string $stage) use ($emit): void {
                 $emit(['stage' => $stage]);
+            },
+            onParsed: static function (array $tree) use (&$originalAlerts, &$originalScanLimited): void {
+                $originalScanLimited = inspectRiskParts($tree, 'original', $originalAlerts);
             }
         );
 
         $outputBytes = strlen($code);
         $outputLines = substr_count($code, "\n") + 1;
         $codeTruncated = $outputBytes > MAX_PREVIEW_BYTES || $outputLines > MAX_PREVIEW_LINES;
-        // Reporting reparses both views. Keep the decoded preview when either view is too large.
-        $inspectionSkipped = $codeTruncated || strlen($source) > MAX_INSPECT_SOURCE_BYTES;
+        // Reuse both ASTs when reparsing the complete views would be too expensive.
+        $inspectionPartial = $codeTruncated || strlen($source) > MAX_INSPECT_SOURCE_BYTES;
+        $inspectionBudgetReached = false;
         $alerts = [];
         $calls = [];
         $behaviors = [];
         $changes = [];
-        $limitedLocations = $inspectionSkipped;
-        if (!$inspectionSkipped) {
-            $emit(['stage' => 'inspect']);
+        $emit(['stage' => 'inspect']);
+        if ($inspectionPartial) {
+            $alerts = $originalAlerts;
+            // Decoded AST attributes still refer to input positions, not the printed preview.
+            $inspectionBudgetReached = inspectRiskParts($tree, null, $alerts) || $originalScanLimited;
+            $limitedLocations = true;
+        } else {
+            unset($originalAlerts);
             $readable = new ReadableCode($code);
             $limitedLocations = inspectView($code, $tree, 'decoded', $alerts, $calls, $behaviors, $readable);
             $limitedLocations = inspectView($source, null, 'original', $alerts, $calls, $behaviors) || $limitedLocations;
@@ -74,7 +85,9 @@ function analyzeSource(string $source, callable $emit): void
                 'alertCount' => count($alerts),
                 'limitedLocations' => $limitedLocations,
                 'codeTruncated' => $codeTruncated,
-                'inspectionSkipped' => $inspectionSkipped,
+                'inspectionSkipped' => false,
+                'inspectionPartial' => $inspectionPartial,
+                'inspectionBudgetReached' => $inspectionBudgetReached,
             ],
         ]);
     } catch (PhpParser\Error $error) {

@@ -81,18 +81,31 @@ $checks['decode quality / nonterminating loop remains opaque'] = str_contains(
     'echo repeat();'
 );
 
-$expanded = webAnalysis('echo str_repeat("x", 1100000);');
+$expanded = webAnalysis("echo str_repeat(\"x\", 1100000);\nfile_put_contents(\"test.txt\", \"\");");
 $checks['decode quality / expanded output returns a bounded preview'] =
-    ($expanded['codeTruncated'] ?? false) && ($expanded['inspectionSkipped'] ?? false)
+    ($expanded['codeTruncated'] ?? false) && ($expanded['inspectionPartial'] ?? false)
     && strlen($expanded['code']) === 1024 * 1024 && str_contains($expanded['code'], str_repeat('x', 128));
+$write = $expanded['alerts'][0] ?? [];
+$checks['decode quality / alert after clipped preview links to original only'] =
+    ($write['label'] ?? null) === 'file_put_contents' && ($write['views']['unlocated'] ?? 0) === 1
+    && ($write['locations'] ?? null) === [['panel' => 'original', 'line' => 3, 'context' => 'auto-exec']]
+    && !str_contains($expanded['code'], 'file_put_contents');
 
-$manyLines = webAnalysis(str_repeat('echo 0;', 21000));
+$body = base64_encode('file_put_contents("test.txt", "");');
+$hidden = webAnalysis('echo str_repeat("x", 1100000); eval(base64_decode("' . $body . '"));');
+$hiddenWrites = array_column($hidden['alerts'] ?? [], null, 'label')['file_put_contents'] ?? [];
+$checks['decode quality / risk exposed by decoding is reported without a guessed line'] =
+    ($hiddenWrites['views'] ?? []) === ['unlocated' => 1] && ($hiddenWrites['locations'] ?? null) === [];
+
+$manyLines = webAnalysis('function fixture() {' . str_repeat('echo 0;', 21000) . 'file_put_contents("test.txt", "");}');
 $checks['decode quality / decoded preview respects the line limit'] =
     ($manyLines['codeTruncated'] ?? false) && substr_count($manyLines['code'], "\n") === 19999;
+$checks['decode quality / partial scan preserves function scope across batches'] =
+    ($manyLines['alerts'][0]['locations'][0]['context'] ?? null) === 'in-function:fixture';
 
 $largeSource = webAnalysis(str_repeat(' ', 256 * 1024) . 'echo strrev("yrp");');
-$checks['decode quality / large source retains decoded output without inspection'] =
-    ($largeSource['inspectionSkipped'] ?? false) && ($largeSource['codeTruncated'] ?? true) === false
+$checks['decode quality / large source retains decoded output with partial inspection'] =
+    ($largeSource['inspectionPartial'] ?? false) && ($largeSource['codeTruncated'] ?? true) === false
     && preg_match('/echo\s+([\'\"])pry\1\s*;/', $largeSource['code']) === 1 && $largeSource['alerts'] === [];
 
 return $checks;

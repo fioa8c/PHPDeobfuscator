@@ -1,13 +1,15 @@
 <?php
 
 use PHPDeobfuscator\Analysis\CallFindings;
+use PHPDeobfuscator\Analysis\BoundedRiskScan;
 use PHPDeobfuscator\Analysis\DangerousCatalog;
+use PHPDeobfuscator\Analysis\Finding;
 use PHPDeobfuscator\Analysis\ReportFormatter;
 use PHPDeobfuscator\Analysis\ReadableCode;
 use PHPDeobfuscator\Deobfuscator;
 
 /** Group equivalent findings while retaining each distinct, navigable location. */
-function addOccurrence(array &$groups, array $finding, ?string $panel, int $line, ?string $context = null, array $evidence = []): void
+function addOccurrence(array &$groups, array $finding, ?string $panel, int $line, ?string $context = null, array $evidence = [], ?int $maxLocations = null): void
 {
     $key = serialize($finding);
     if (!isset($groups[$key])) {
@@ -15,7 +17,12 @@ function addOccurrence(array &$groups, array $finding, ?string $panel, int $line
     }
     if ($panel !== null && $line > 0) {
         $location = ['panel' => $panel, 'line' => $line, 'context' => $context];
-        $groups[$key]['locations'][serialize($location)] = $location;
+        $locationKey = serialize($location);
+        if ($maxLocations === null || count($groups[$key]['locations']) < $maxLocations || isset($groups[$key]['locations'][$locationKey])) {
+            $groups[$key]['locations'][$locationKey] = $location;
+        } else {
+            $groups[$key]['omittedLocations'] = ($groups[$key]['omittedLocations'] ?? 0) + 1;
+        }
         foreach ($evidence as $entry) {
             if ($entry['line'] > 0 && $entry['line'] !== $line) {
                 $location = $entry + ['panel' => $panel, 'context' => $context];
@@ -25,6 +32,18 @@ function addOccurrence(array &$groups, array $finding, ?string $panel, int $line
     }
     $view = $panel ?? 'unlocated';
     $groups[$key]['views'][$view] = ($groups[$key]['views'][$view] ?? 0) + 1;
+}
+
+function inspectRiskParts(array $tree, ?string $panel, array &$alerts): bool
+{
+    return BoundedRiskScan::inspect($tree, static function (Finding $finding) use ($panel, &$alerts): void {
+        addOccurrence($alerts, [
+            'category' => $finding->category,
+            'label' => $finding->label,
+            'note' => $finding->note,
+            'inferred' => false,
+        ], $panel, $finding->line, substr($finding->context, 0, 160), maxLocations: 50);
+    });
 }
 
 function inspectView(
@@ -84,7 +103,7 @@ function reportGroups(array $groups): array
         $locations = array_values($group['locations']);
         usort($locations, static fn(array $a, array $b): int => [$a['panel'], $a['line']] <=> [$b['panel'], $b['line']]);
         $group['locations'] = array_slice($locations, 0, 200);
-        $group['omittedLocations'] = max(0, count($locations) - count($group['locations']));
+        $group['omittedLocations'] = ($group['omittedLocations'] ?? 0) + count($locations) - count($group['locations']);
         return $group;
     }, array_values(array_slice($groups, 0, 200)));
 }

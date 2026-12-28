@@ -45,7 +45,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     private array $nameStack = [];
 
-    public function __construct()
+    public function __construct(private bool $trackTaint = true)
     {
         $this->findings = new Findings();
     }
@@ -53,6 +53,13 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     public function getFindings(): Findings
     {
         return $this->findings;
+    }
+
+    public function takeFindings(): Findings
+    {
+        $findings = $this->findings;
+        $this->findings = new Findings();
+        return $findings;
     }
 
     /**
@@ -67,6 +74,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     public function beforeTraverse(array $nodes)
     {
+        if (!$this->trackTaint) {
+            return null;
+        }
         for ($iter = 0; $iter < 8; $iter++) {
             $this->taintStack = [[]];
             $this->returnFrameStack = [];
@@ -171,8 +181,10 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             $this->taintStack[] = [];
         }
 
-        $this->recordTaint($node);
-        $this->detectSource($node);
+        if ($this->trackTaint) {
+            $this->recordTaint($node);
+            $this->detectSource($node);
+        }
         $this->detectSink($node);
     }
 
@@ -303,6 +315,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     private function taintNote(...$exprs): ?string
     {
+        if (!$this->trackTaint) {
+            return null;
+        }
         $found = [];
         foreach ($exprs as $e) {
             if ($e instanceof Node) {
@@ -457,8 +472,10 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 if ($note === self::SKIP) {
                     return;
                 }
-                $argExprs = array_map(fn($a) => $a->value, $node->args);
-                $note = self::mergeNote($note, $this->taintNote(...$argExprs));
+                if ($this->trackTaint) {
+                    $argExprs = array_map(fn($a) => $a->value, $node->args);
+                    $note = self::mergeNote($note, $this->taintNote(...$argExprs));
+                }
                 $this->findings->addSink(new Finding(
                     'sink',
                     $category,
