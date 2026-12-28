@@ -308,7 +308,19 @@ function renderGroup(group, lineCounts, title, labelText, description = '', prio
 function renderAlert(finding, lineCounts) {
     const { category, tainted, priority } = describe(finding);
     const notes = [t('suggestion_' + category)];
-    if (tainted) notes.push(t('taintEvidence', { source: tainted }));
+    const directSources = [];
+    for (const source of tainted?.split(', ') ?? []) {
+        const persisted = source.match(/^persisted file ([a-z0-9_.-]+) from (.+)$/i);
+        if (persisted) {
+            notes.push(t('taintPersistedFile', {
+                file: persisted[1],
+                source: persisted[2] === 'request body (php://input)' ? t('taintRequestBody') : persisted[2],
+            }));
+        } else {
+            directSources.push(source);
+        }
+    }
+    if (directSources.length) notes.push(t('taintEvidence', { source: directSources.join(', ') }));
     return renderGroup(finding, lineCounts, t('category_' + category), finding.label, notes.join(' '), priority);
 }
 

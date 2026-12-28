@@ -46,8 +46,21 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     /** @var array<string, array<string, array<string, true>>> Possible origins at direct call sites. */
     private array $parameterTaint = [];
 
-    private array $exitingBranches = [];
+    private array $branches = [];
     private array $nextBranches = [];
+
+    private const PARAMETER = "\0parameter:";
+    private const FILE_READ = "\0file-read:";
+    private const PERSISTED = 'persisted file ';
+    private const MAX_PERSISTED_PATHS = 64;
+
+    private bool $summarizing = false;
+    private array $pathParameters = [];
+    private array $fileReaders = [];
+    private array $fileWriters = [];
+    private array $persistedWrites = [];
+    private bool $hasLiteralWrite = false;
+    private bool $trackLocalFiles = true;
 
     /**
      * Stack of name-context entries pushed by Namespace_/Class_/Trait_/Interface_.
@@ -94,6 +107,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         foreach ($nodes as $node) {
             if ($node instanceof Stmt\Namespace_ || $node instanceof Stmt\Use_ || $node instanceof Stmt\GroupUse) {
                 $this->functions = [];
+                $this->trackLocalFiles = false;
                 break;
             }
             if ($node instanceof Stmt\Function_) {
@@ -106,9 +120,10 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         // argument at one call site must not mark every return from that function.
         $reportBudget = $this->flowBudget;
         $this->propagateTaint($nodes, summarizeReturns: true);
-        if ($this->parameterTaint) {
+        if ($this->parameterTaint || $this->fileWriters || $this->hasLiteralWrite) {
             $this->propagateTaint($nodes, summarizeReturns: false);
         }
+        $this->summarizing = false;
         $this->flowBudget = $reportBudget;
         $this->resetTaintScopes();
         $this->frameStack = [];
@@ -120,30 +135,49 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     {
         $this->taintStack = [[]];
         $this->returnFrameStack = [];
-        $this->exitingBranches = [];
+        $this->branches = [];
+        $this->pathParameters = [];
         $this->nextBranches = [];
     }
 
     private function propagateTaint(array $nodes, bool $summarizeReturns): void
     {
+        $this->summarizing = $summarizeReturns;
         for ($iter = 0; $iter < 8; $iter++) {
             $this->resetTaintScopes();
             $changed = false;
             $limited = AstWalk::walk($nodes, function (Node $node) use ($summarizeReturns, &$changed): void {
                 if ($node instanceof Node\FunctionLike) {
-                    $this->taintStack[] = $summarizeReturns ? [] : $this->inputTaint($node);
+                    $paths = $summarizeReturns ? $this->symbolicParameters($node) : [];
+                    $this->pathParameters[] = $paths;
+                    $this->taintStack[] = $summarizeReturns
+                        ? array_map(static fn(int $position): array => [self::PARAMETER . $position => true], $paths)
+                        : $this->inputTaint($node);
                     $this->returnFrameStack[] = $node instanceof Stmt\Function_ ? $node->name->toLowerString() : null;
                 }
                 $this->recordTaint($node);
                 if ($node instanceof Expr\FuncCall) {
                     $newInputs = $this->recordCallTaint($node);
-                    $changed = $changed || (!$summarizeReturns && $newInputs);
+                    $newFileFlow = $this->recordFileWrite($node);
+                    $changed = $changed || $newFileFlow || (!$summarizeReturns && $newInputs);
                 }
                 if ($summarizeReturns && $node instanceof Stmt\Return_ && $node->expr !== null) {
                     $fn = end($this->returnFrameStack);
                     if (is_string($fn)) {
                         $labels = [];
                         $this->collectTaint($node->expr, $labels);
+                        foreach ($labels as $label => $_) {
+                            if (str_starts_with($label, self::FILE_READ)) {
+                                $index = (int) substr($label, strlen(self::FILE_READ));
+                                if (!isset($this->fileReaders[$fn][$index])) {
+                                    $this->fileReaders[$fn][$index] = true;
+                                    $changed = true;
+                                }
+                            }
+                            if ($label[0] === "\0") {
+                                unset($labels[$label]);
+                            }
+                        }
                         $previous = $this->funcReturnTaint[$fn] ?? [];
                         if (array_diff_key($labels, $previous)) {
                             $this->funcReturnTaint[$fn] = $previous + $labels;
@@ -156,6 +190,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 if ($node instanceof Node\FunctionLike) {
                     array_pop($this->taintStack);
                     array_pop($this->returnFrameStack);
+                    array_pop($this->pathParameters);
                 }
             }, $this->flowBudget);
             $this->flowLimited = $this->flowLimited || $limited;
@@ -197,6 +232,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             $variable = $param->var->name;
             $labels = [];
             $this->collectTaint($arg->value, $labels);
+            $labels = array_filter($labels, static fn(string $label): bool => $label[0] !== "\0", ARRAY_FILTER_USE_KEY);
             $previous = $this->parameterTaint[$name][$variable] ?? [];
             if (array_diff_key($labels, $previous)) {
                 $this->parameterTaint[$name][$variable] = $previous + $labels;
@@ -204,6 +240,125 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             }
         }
         return $changed;
+    }
+
+    private function symbolicParameters(Node\FunctionLike $node): array
+    {
+        if (!$this->trackLocalFiles || !$node instanceof Stmt\Function_
+            || ($this->functions[$node->name->toLowerString()] ?? null) !== $node) {
+            return [];
+        }
+        $parameters = [];
+        foreach ($node->params as $position => $param) {
+            if (!$param->byRef && !$param->variadic && is_string($param->var->name)) {
+                $parameters[$param->var->name] = $position;
+            }
+        }
+        return $parameters;
+    }
+
+    private function pathParameter(?Node $node): ?int
+    {
+        if ($node instanceof Expr\Variable && is_string($node->name) && $this->pathParameters) {
+            return $this->pathParameters[count($this->pathParameters) - 1][$node->name] ?? null;
+        }
+        return null;
+    }
+
+    private function literalFile(?Node $node): ?string
+    {
+        // Match exact names for ordinary local files only, never stream wrappers or ambiguous paths.
+        return $node instanceof Node\Scalar\String_ && preg_match('/^[a-z0-9_][a-z0-9_.-]{0,119}$/iD', $node->value)
+            ? $node->value : null;
+    }
+
+    private function recordFileWrite(Expr\FuncCall $call): bool
+    {
+        if (!$this->trackLocalFiles || !$call->name instanceof Node\Name || $call->name->isRelative()
+            || count($call->name->parts) !== 1) {
+            return false;
+        }
+        $name = $call->name->toLowerString();
+        $native = $name === 'file_put_contents';
+        $effects = $native ? [0 => [1 => true]] : ($this->fileWriters[$name] ?? []);
+        if (!$effects || !Utils::hasPositionalArguments($call)) {
+            return false;
+        }
+
+        $changed = false;
+        foreach ($effects as $pathIndex => $dataIndexes) {
+            $path = $call->args[$pathIndex]->value ?? null;
+            if ($this->summarizing) {
+                $this->hasLiteralWrite = $this->hasLiteralWrite || $this->literalFile($path) !== null;
+                $parameter = $this->pathParameter($path);
+                $helper = end($this->returnFrameStack);
+                if ($parameter === null || !is_string($helper)) {
+                    continue;
+                }
+                foreach ($dataIndexes as $dataIndex => $_) {
+                    $labels = [];
+                    $this->collectTaint($call->args[$dataIndex]->value ?? null, $labels);
+                    foreach ($labels as $label => $_) {
+                        if (str_starts_with($label, self::PARAMETER)) {
+                            $position = (int) substr($label, strlen(self::PARAMETER));
+                            if (!isset($this->fileWriters[$helper][$parameter][$position])) {
+                                $this->fileWriters[$helper][$parameter][$position] = true;
+                                $changed = true;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            $file = $this->literalFile($path);
+            if ($file === null) {
+                continue;
+            }
+            foreach ($dataIndexes as $dataIndex => $_) {
+                $labels = [];
+                $this->collectTaint($call->args[$dataIndex]->value ?? null, $labels);
+                foreach ($labels as $label => $_) {
+                    if ($label[0] === "\0" || str_starts_with($label, self::PERSISTED)) {
+                        continue;
+                    }
+                    if (!isset($this->persistedWrites[$file]) && count($this->persistedWrites) >= self::MAX_PERSISTED_PATHS) {
+                        $this->flowLimited = true;
+                        break;
+                    }
+                    $source = self::PERSISTED . $file . ' from ' . $label;
+                    if (!isset($this->persistedWrites[$file][$source])) {
+                        $this->persistedWrites[$file][$source] = true;
+                        $changed = true;
+                    }
+                }
+            }
+        }
+        return $changed;
+    }
+
+    private function collectFileRead(Expr\FuncCall $call, string $name, array &$found): void
+    {
+        if (!$this->trackLocalFiles) {
+            return;
+        }
+        $paths = $name === 'file_get_contents' ? [0 => true] : ($this->fileReaders[$name] ?? []);
+        if (!$paths || !Utils::hasPositionalArguments($call)) {
+            return;
+        }
+        foreach ($paths as $index => $_) {
+            $path = $call->args[$index]->value ?? null;
+            if ($this->summarizing) {
+                $parameter = $this->pathParameter($path);
+                if ($parameter !== null) {
+                    $found[self::FILE_READ . $parameter] = true;
+                }
+            } else {
+                $file = $this->literalFile($path);
+                if ($file !== null) {
+                    $found += $this->persistedWrites[$file] ?? [];
+                }
+            }
+        }
     }
 
     public function enterNode(Node $node)
@@ -271,8 +426,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     /**
      * Forward-propagate taint through a straight-line assignment so a later
      * sink that reads the variable can be flagged. Best-effort: it follows
-     * traversal (document) order and does not reason about branches, so it can
-     * miss a flow or, rarely, carry one past a reassignment in another branch.
+     * traversal (document) order, merging the possible values at if branches.
      */
     private function recordTaint(Node $node): void
     {
@@ -296,6 +450,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         }
         $labels = [];
         $this->collectTaint($value, $labels);
+        if ($this->pathParameters) {
+            unset($this->pathParameters[count($this->pathParameters) - 1][$target->name]);
+        }
         $map =& $this->currentTaint();
         if ($element || $node instanceof Expr\AssignOp) {
             // An element write or compound assignment preserves existing origins.
@@ -310,42 +467,63 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     private function enterTaintBranch(Node $node): void
     {
-        if ($node instanceof Stmt\ElseIf_ || $node instanceof Stmt\Else_) {
+        if ($node instanceof Stmt\If_) {
             $id = spl_object_id($node);
-            if (isset($this->nextBranches[$id])) {
-                $this->restoreTaintBranch($this->nextBranches[$id]);
-                unset($this->nextBranches[$id]);
+            $this->branches[$id] = [
+                'entry' => $this->currentTaint(), 'joined' => [],
+                'exits' => self::endsFlow($node->stmts), 'hasElse' => $node->else !== null,
+            ];
+            foreach ($node->elseifs as $alternative) {
+                $this->nextBranches[spl_object_id($alternative)] = $id;
             }
-        }
-        if (!$node instanceof Stmt\If_ || !$node->stmts) {
-            return;
-        }
-        $last = $node->stmts[count($node->stmts) - 1];
-        if (!$last instanceof Stmt\Return_ && !($last instanceof Stmt\Expression && $last->expr instanceof Expr\Exit_)) {
-            return;
-        }
-        // Values assigned in a branch that returns or exits cannot reach its
-        // alternatives or the continuation after the if.
-        $id = spl_object_id($node);
-        $this->exitingBranches[$id] = $this->currentTaint();
-        $next = $node->elseifs[0] ?? $node->else;
-        if ($next !== null) {
-            $this->nextBranches[spl_object_id($next)] = $id;
+            if ($node->else !== null) {
+                $this->nextBranches[spl_object_id($node->else)] = $id;
+            }
+        } elseif ($node instanceof Stmt\ElseIf_ || $node instanceof Stmt\Else_) {
+            $alternative = spl_object_id($node);
+            $id = $this->nextBranches[$alternative] ?? null;
+            if ($id !== null) {
+                $branch =& $this->branches[$id];
+                $map =& $this->currentTaint();
+                if (!$branch['exits']) {
+                    self::joinOrigins($branch['joined'], $map);
+                }
+                $map = $branch['entry'];
+                $branch['exits'] = self::endsFlow($node->stmts);
+                unset($this->nextBranches[$alternative]);
+            }
         }
     }
 
     private function leaveTaintBranch(Node $node): void
     {
-        if ($node instanceof Stmt\If_ && isset($this->exitingBranches[spl_object_id($node)])) {
-            $this->restoreTaintBranch(spl_object_id($node));
+        if (!$node instanceof Stmt\If_) {
+            return;
         }
+        $id = spl_object_id($node);
+        $branch = $this->branches[$id];
+        $map =& $this->currentTaint();
+        if (!$branch['exits']) {
+            self::joinOrigins($branch['joined'], $map);
+        }
+        if (!$branch['hasElse']) {
+            self::joinOrigins($branch['joined'], $branch['entry']);
+        }
+        $map = $branch['joined'];
+        unset($this->branches[$id]);
     }
 
-    private function restoreTaintBranch(int $id): void
+    private static function endsFlow(array $body): bool
     {
-        $map =& $this->currentTaint();
-        $map = $this->exitingBranches[$id];
-        unset($this->exitingBranches[$id]);
+        $last = $body[count($body) - 1] ?? null;
+        return $last instanceof Stmt\Return_ || ($last instanceof Stmt\Expression && $last->expr instanceof Expr\Exit_);
+    }
+
+    private static function joinOrigins(array &$target, array $source): void
+    {
+        foreach ($source as $variable => $labels) {
+            $target[$variable] = ($target[$variable] ?? []) + $labels;
+        }
     }
 
     /**
@@ -391,6 +569,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                         $found['request body (php://input)'] = true;
                     }
                 }
+            }
+            if (!$node->name->isRelative() && count($node->name->parts) === 1) {
+                $this->collectFileRead($node, $fn, $found);
             }
             // A user function whose body derives its return value from a source
             // (computed in beforeTraverse()) taints its result even when called

@@ -127,7 +127,39 @@ $argumentAlerts = [];
 $argumentCoverage = inspectRiskParts($analyzer->parse($argumentFlow), 'original', $argumentAlerts);
 $argumentAlerts = reportGroups($argumentAlerts);
 
+$persistentSource = <<<'PHP'
+<?php
+$stored = load_fixture('shared.txt');
+if ($stored === false) {
+    $stored = [];
+} else {
+    $stored = unserialize($stored);
+}
+redirect_fixture($stored);
+unserialize(load_fixture('unrelated.txt'));
+if ($save) {
+    save_fixture('shared.txt', $_POST['value']);
+    exit;
+}
+function save_fixture($path, $payload) { file_put_contents($path, trim($payload)); }
+function load_fixture($path) { $response = file_get_contents($path); return trim($response); }
+function redirect_fixture($value) { header($value); }
+PHP;
+$persistentAlerts = [];
+$persistentCoverage = inspectRiskParts($analyzer->parse($persistentSource), 'original', $persistentAlerts);
+$persistentByLine = [];
+foreach (reportGroups($persistentAlerts) as $alert) {
+    foreach ($alert['locations'] as $location) {
+        $persistentByLine[$location['line']] = $alert['note'];
+    }
+}
+
 return [
+    'partial risk scan links matching files across branches and leaves unrelated reads alone' =>
+        $persistentCoverage === ['nodesLimited' => false, 'flowLimited' => false]
+        && ($persistentByLine[6] ?? null) === 'tainted by persisted file shared.txt from $_POST'
+        && array_key_exists(9, $persistentByLine) && $persistentByLine[9] === null
+        && ($persistentByLine[16] ?? null) === 'non-literal arg; tainted by persisted file shared.txt from $_POST',
     'partial risk scan follows foreach values, element writes and direct calls without leaking exiting branches' =>
         $argumentCoverage === ['nodesLimited' => false, 'flowLimited' => false]
         && array_map(static fn(array $alert): array => [$alert['label'], $alert['note']], $argumentAlerts) === [
