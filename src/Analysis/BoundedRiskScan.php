@@ -8,63 +8,62 @@ use PhpParser\Node;
 final class BoundedRiskScan
 {
     private const BATCH_NODES = 1024;
-    private const MAX_NODES = 250000;
-    private const MAX_DEPTH = 256;
+    private const MAX_NODES = 400000;
 
     /** Return whether a traversal limit left nodes uninspected. */
     public static function inspect(array $tree, callable $emit): bool
     {
         $visitor = new SecurityAnalysisVisitor(trackTaint: false);
-        $stack = [[null, self::nodes($tree)]];
+        $pending = [self::nodes($tree)];
         $visited = 0;
-        $limited = false;
-        while ($stack) {
-            [$parent, $children] = $stack[count($stack) - 1];
-            if (!$children->valid()) {
-                array_pop($stack);
-                if ($parent !== null) {
-                    $visitor->leaveNode($parent);
-                }
+        while ($pending) {
+            $node = array_pop($pending);
+            if (is_array($node)) {
+                $visitor->leaveNode($node[0]);
                 continue;
             }
-            if ($visited === self::MAX_NODES) {
-                $limited = true;
-                break;
+            if ($node instanceof \Generator) {
+                if (!$node->valid()) {
+                    continue;
+                }
+                $siblings = $node;
+                $node = $siblings->current();
+                $siblings->next();
+                if ($siblings->valid()) {
+                    $pending[] = $siblings;
+                }
             }
-            $node = $children->current();
-            $children->next();
+            if ($visited === self::MAX_NODES) {
+                self::flush($visitor, $emit);
+                return true;
+            }
             $visitor->enterNode($node);
             if (++$visited % self::BATCH_NODES === 0) {
                 self::flush($visitor, $emit);
             }
-            $descendants = self::children($node);
-            if (count($stack) === self::MAX_DEPTH) {
-                $limited = $descendants->valid() || $limited;
-                $visitor->leaveNode($node);
-                continue;
+            // Only scope nodes need a leave marker. Deep expression chains keep
+            // just the pending siblings rather than a traversal frame per node.
+            if ($node instanceof Node\FunctionLike || $node instanceof Node\Stmt\ClassLike
+                || $node instanceof Node\Stmt\Namespace_) {
+                $pending[] = [$node];
             }
-            $stack[] = [$node, $descendants];
+            foreach (array_reverse($node->getSubNodeNames()) as $name) {
+                $child = $node->$name;
+                if ($child instanceof Node) {
+                    $pending[] = $child;
+                } elseif (is_array($child) && $child !== []) {
+                    $pending[] = self::nodes($child);
+                }
+            }
         }
         self::flush($visitor, $emit);
-        return $limited;
+        return false;
     }
 
     private static function flush(SecurityAnalysisVisitor $visitor, callable $emit): void
     {
         foreach ($visitor->takeFindings()->getSinks() as $finding) {
             $emit($finding);
-        }
-    }
-
-    private static function children(Node $node): \Generator
-    {
-        foreach ($node->getSubNodeNames() as $name) {
-            $child = $node->$name;
-            if ($child instanceof Node) {
-                yield $child;
-            } elseif (is_array($child)) {
-                yield from self::nodes($child);
-            }
         }
     }
 

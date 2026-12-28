@@ -96,7 +96,19 @@ $requests = $byKind['curl_transfer'] ?? [];
 $stream = $byKind['stream_write'][0] ?? [];
 $write = $byKind['file_write'][0] ?? [];
 
+$deepSource = "<?php\nfunction deep_fixture() {\n    file_put_contents('test.txt', '')"
+    . str_repeat(" . 'x'", 512) . ";\n}\nunlink('test.txt');";
+$deepAlerts = [];
+$deepLimited = inspectRiskParts($analyzer->parse($deepSource), 'original', $deepAlerts);
+$deepAlerts = reportGroups($deepAlerts);
+
 return [
+    'partial risk scan visits deep expressions and preserves scope' => !$deepLimited
+        && array_column($deepAlerts, 'label') === ['file_put_contents', 'unlink']
+        && array_column(array_column($deepAlerts, 'locations'), 0) === [
+            ['panel' => 'original', 'line' => 3, 'context' => 'in-function:deep_fixture'],
+            ['panel' => 'original', 'line' => 5, 'context' => 'auto-exec'],
+        ],
     'static call targets' => count($facts['calls']) === 1
         && count($facts['calls']['wp_remote_get'] ?? []) === 2,
     'network behavior' => array_column($facts['behaviors'], 'kind') === ['remote_get', 'remote_get'],
