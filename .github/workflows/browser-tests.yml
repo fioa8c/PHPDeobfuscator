@@ -3,6 +3,8 @@ name: Browser tests
 on:
   pull_request:
     branches: [master]
+    paths-ignore:
+      - '.github/workflows/browser-tests.yml'
 
 permissions:
   contents: read
