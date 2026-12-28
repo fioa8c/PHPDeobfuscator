@@ -33,6 +33,13 @@ $compressed = base64_encode(gzdeflate($marker));
 $fragment = base64_encode('echo "' . $marker . '";');
 $hex = bin2hex($marker);
 $bytes = implode(',', unpack('C*', $marker));
+$shifted = '';
+foreach (str_split($marker) as $byte) {
+    $shifted .= chr(ord($byte) + 1);
+}
+$byteDecoder = 'function unshift_bytes($input) { $input = str_rot13(base64_decode($input));'
+    . ' for ($i = 0; $i < strlen($input); $i++) { $input[$i] = chr(ord($input[$i]) - 1); }'
+    . ' return $input; }';
 
 $cases = [
     'base64' => 'echo base64_decode("' . $base64 . '");',
@@ -48,6 +55,9 @@ $cases = [
         . ' while ($i > 0) { $i--; $text .= $input[$i]; } return $text; } echo backwards("' . strrev($marker) . '");',
     'custom-loop-hex' => 'function plain($hex) { $text = ""; for ($i = 0; $i < strlen($hex); $i += 2) {'
         . ' $text .= chr(hexdec(substr($hex, $i, 2))); } return $text; } echo plain("' . $hex . '");',
+    'local-byte-replacement' => $byteDecoder . ' echo unshift_bytes("' . base64_encode(str_rot13($shifted)) . '");',
+    'literal-regex-capture' => 'preg_match("#item:(.*)!#", "item:' . $base64
+        . '!", $matches); echo base64_decode($matches[1]);',
     'forward-helper' => 'function join_text($chunks) { $text=""; foreach ($chunks as $chunk) { $text .= $chunk; }'
         . ' return $text; } $message = join_text(["phpry-", "bench-", "alpha"]); echo $message;',
     'stateful-lookup' => 'function pick($key) { static $map; if (is_array($key)) { $map = $key; return; }'
@@ -62,6 +72,22 @@ foreach ($cases as $name => $source) {
 $checks['decode quality / runtime input remains opaque'] = str_contains(
     webDecode('echo base64_decode($_POST["data"]);'),
     'base64_decode($_POST["data"])'
+);
+$checks['decode quality / byte decoder keeps runtime input opaque'] = str_contains(
+    webDecode($byteDecoder . ' echo unshift_bytes($_POST["data"]);'),
+    'echo unshift_bytes($_POST["data"]);'
+);
+$checks['decode quality / byte decoder leaves implicit string growth to PHP'] = str_contains(
+    webDecode('function extend_text($text) { $text[4] = "b"; return $text; } echo extend_text("a");'),
+    'echo extend_text("a");'
+);
+$checks['decode quality / literal regex preserves written argument and return'] = str_contains(
+    webDecode('$ok = preg_match("#item:(.*)!#", "item:value!", $matches); echo $ok, $matches[1];'),
+    '$ok = preg_match("#item:(.*)!#", "item:value!", $matches);'
+);
+$checks['decode quality / runtime regex capture stays opaque'] = str_contains(
+    webDecode('$matches = ["old", "stale"]; preg_match("#item:(.*)!#", $_POST["text"], $matches); echo $matches[1];'),
+    'echo $matches[1];'
 );
 $checks['decode quality / temporary array keeps side effects'] = str_contains(
     webDecode('echo trim([unknown_helper(), " harmless "][1]);'),

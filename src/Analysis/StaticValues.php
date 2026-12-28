@@ -329,6 +329,9 @@ final class StaticValues
         if ($owner === '' && !$this->initializing) {
             throw new UnknownValueException();
         }
+        if ($node instanceof Expr\Assign && $node->var instanceof Expr\ArrayDimFetch) {
+            return $this->assignLocalStringByte($node, $locals, $owner);
+        }
         $slot = $this->slot($node->var, $owner, $locals);
         if ($slot === null) {
             throw new UnknownValueException();
@@ -363,6 +366,30 @@ final class StaticValues
             $locals[$slot] = $value;
         }
         return $node instanceof Expr\PostInc || $node instanceof Expr\PostDec ? $old : $value;
+    }
+
+    private function assignLocalStringByte(Expr\Assign $node, array &$locals, string $owner): string
+    {
+        $target = $node->var;
+        if ($owner === '' || !$target->var instanceof Expr\Variable || $target->dim === null) {
+            throw new UnknownValueException();
+        }
+        $slot = $this->slot($target->var, $owner, $locals);
+        $text = $slot === null ? null : ($locals[$slot] ?? null);
+        if (!is_string($text)) {
+            throw new UnknownValueException();
+        }
+        $index = $this->value($target->dim, $locals, $owner);
+        $byte = $this->value($node->expr, $locals, $owner);
+        // Model only replacement of an existing byte, avoiding coercion,
+        // implicit growth and changes to the target during operand evaluation.
+        if (!is_int($index) || $index < 0 || $index >= strlen($text)
+            || !is_string($byte) || strlen($byte) !== 1 || ($locals[$slot] ?? null) !== $text) {
+            throw new UnknownValueException();
+        }
+        $text[$index] = $byte;
+        $locals[$slot] = $text;
+        return $byte;
     }
 
     private function writeState(string $slot, $value, string $owner): void
@@ -433,6 +460,7 @@ final class StaticValues
                 $name === 'chr' && is_int($arg) => chr($arg),
                 $name === 'is_array' => is_array($arg),
                 $name === 'strrev' && is_string($arg) => strrev($arg),
+                $name === 'str_rot13' && is_string($arg) => str_rot13($arg),
                 $name === 'base64_decode' && is_string($arg) => base64_decode($arg),
                 $name === 'hexdec' && is_string($arg) && ctype_xdigit($arg) => hexdec($arg),
                 $name === 'str_split' && is_string($arg) && strlen($arg) <= self::MAX_ARRAY_ITEMS => str_split($arg),

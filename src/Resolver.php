@@ -626,7 +626,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
      */
     public function forgetWrittenBy(Expr $call): void
     {
-        if ($call instanceof Expr\FuncCall && $this->modifyArray($call)) {
+        if ($call instanceof Expr\FuncCall && ($this->trackLiteralCapture($call) || $this->modifyArray($call))) {
             return; // the new value is known
         }
         $callee = null;
@@ -649,6 +649,54 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             }
         }
         $this->forgetGlobalsWrittenBy($call, $callee);
+    }
+
+    /**
+     * Track the output of a single capture between fixed delimiters. Keep the
+     * call itself so it still sets the match variable and PCRE's runtime state.
+     */
+    private function trackLiteralCapture(Expr\FuncCall $call): bool
+    {
+        if ($call->getAttribute(AttrName::STATEMENT_CALL) !== true
+            || !$call->name instanceof Node\Name || Utils::resolvedFunctionName($call->name) !== 'preg_match'
+            || $this->getUserFunction('preg_match') !== null || count($call->args) !== 3
+            || !Utils::hasPositionalArguments($call)) {
+            return false;
+        }
+        [$pattern, $subject, $output] = array_map(static fn(Node\Arg $arg) => $arg->value, $call->args);
+        if (!$output instanceof Expr\Variable || !is_string($output->name)) {
+            return false;
+        }
+        try {
+            $pattern = Utils::getValue($pattern);
+            $subject = Utils::getValue($subject);
+            if (!is_string($pattern) || !is_string($subject) || strlen($subject) > 16384
+                || !$this->isLiteralCapturePattern($pattern)) {
+                return false;
+            }
+            if (@preg_match($pattern, $subject, $matches) !== 1) {
+                return false;
+            }
+            $this->assign($this->resolveVariable($output), Utils::getValueRef(Utils::scalarToNode($matches)));
+        } catch (Exceptions\BadValueException $error) {
+            return false;
+        }
+        return true;
+    }
+
+    private function isLiteralCapturePattern(string $pattern): bool
+    {
+        $length = strlen($pattern);
+        if ($length < 8 || $length > 256 || !str_contains('#/~%!', $pattern[0])
+            || $pattern[$length - 1] !== $pattern[0]) {
+            return false;
+        }
+        $parts = explode('(.*)', substr($pattern, 1, -1));
+        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+            return false;
+        }
+        $literal = implode($parts);
+        return strcspn($literal, '.^$|()[]{}*+?\\' . $pattern[0] . "\0") === strlen($literal);
     }
 
     /**
