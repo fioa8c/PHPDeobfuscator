@@ -308,11 +308,13 @@ function renderGroup(group, lineCounts, title, labelText, description = '', prio
 
 function renderAlert(finding, lineCounts) {
     const { category, tainted, priority } = describe(finding);
-    const notes = [t('suggestion_' + category)];
+    const readback = category === 'file_readback' && tainted?.includes('file transfer ');
+    const notes = [t(readback ? 'suggestion_transfer_readback' : 'suggestion_' + category)];
     const directSources = [];
     for (const source of tainted?.split(', ') ?? []) {
         const persisted = source.match(/^persisted file ([a-z0-9_.-]+) from (.+)$/i);
         const dynamic = source.match(/^dynamic file (\$_(?:GET|POST)\[[a-z0-9_]+\]) from (.+)$/i);
+        const transfer = source.match(/^file transfer (copy|rename|write)( temporary)? from (.+)$/);
         if (persisted) {
             notes.push(t('taintPersistedFile', {
                 file: persisted[1],
@@ -320,6 +322,12 @@ function renderAlert(finding, lineCounts) {
             }));
         } else if (dynamic) {
             notes.push(t('taintDynamicFile', { selector: dynamic[1], source: dynamic[2] }));
+        } else if (transfer) {
+            const selection = transfer[3].match(/^request-selected file \((.+)\)$/);
+            notes.push(t(transfer[2] ? 'taintTemporaryTransfer' : 'taintFileTransfer', {
+                operation: t('taintFileOperation_' + transfer[1]),
+                source: selection ? t('taintFileSelection', { input: selection[1] }) : transfer[3],
+            }));
         } else {
             directSources.push(source);
         }

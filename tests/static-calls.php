@@ -151,6 +151,32 @@ $dynamicReadbacks = array_values(array_filter(reportGroups($dynamicFileAlerts), 
     $alert['category'] === 'file_readback'
 ));
 
+$transferSource = <<<'PHP'
+<?php
+$temporary = @tempnam('/tmp', 'fixture');
+$alias = $temporary;
+if (@copy($_POST['source'], $temporary)) {
+    file_get_contents($alias);
+    rename($alias, 'moved.txt');
+    file_get_contents('moved.txt');
+    file_get_contents($temporary);
+    unlink('moved.txt');
+    file_get_contents('moved.txt');
+} else {
+    file_get_contents($alias);
+}
+PHP;
+$transferAlerts = [];
+$transferCoverage = inspectRiskParts($analyzer->parse($transferSource), 'original', $transferAlerts);
+$transferReadbacks = [];
+foreach (reportGroups($transferAlerts) as $alert) {
+    if ($alert['category'] === 'file_readback') {
+        foreach ($alert['locations'] as $location) {
+            $transferReadbacks[$location['line']] = $alert['note'];
+        }
+    }
+}
+
 $persistentSource = <<<'PHP'
 <?php
 $stored = load_fixture('shared.txt');
@@ -179,6 +205,11 @@ foreach (reportGroups($persistentAlerts) as $alert) {
 }
 
 return [
+    'partial risk scan follows copied and renamed temporary content without retaining removed paths' =>
+        $transferCoverage === ['nodesLimited' => false, 'flowLimited' => false] && $transferReadbacks === [
+            5 => 'tainted by file transfer copy temporary from request-selected file ($_POST)',
+            7 => 'tainted by file transfer rename temporary from request-selected file ($_POST)',
+        ],
     'partial risk scan correlates dynamic file handles without matching closed handles, other paths or scopes' =>
         $dynamicFileCoverage === ['nodesLimited' => false, 'flowLimited' => false]
         && count($dynamicReadbacks) === 1 && $dynamicReadbacks[0]['label'] === 'fread'
