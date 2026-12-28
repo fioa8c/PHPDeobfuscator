@@ -52,6 +52,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private const PARAMETER = "\0parameter:";
     private const FILE_READ = "\0file-read:";
     private const PERSISTED = 'persisted file ';
+    private const DYNAMIC_FILE = 'dynamic file ';
+    private const HANDLE = "\0handle:";
+    private array $fileScopes = [0];
     private const MAX_PERSISTED_PATHS = 64;
 
     private bool $summarizing = false;
@@ -59,7 +62,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private array $fileReaders = [];
     private array $fileWriters = [];
     private array $persistedWrites = [];
-    private bool $hasLiteralWrite = false;
+    private bool $hasFileWrite = false;
     private bool $trackLocalFiles = true;
 
     /**
@@ -120,7 +123,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         // argument at one call site must not mark every return from that function.
         $reportBudget = $this->flowBudget;
         $this->propagateTaint($nodes, summarizeReturns: true);
-        if ($this->parameterTaint || $this->fileWriters || $this->hasLiteralWrite) {
+        if ($this->parameterTaint || $this->fileWriters || $this->hasFileWrite) {
             $this->propagateTaint($nodes, summarizeReturns: false);
         }
         $this->summarizing = false;
@@ -137,6 +140,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         $this->returnFrameStack = [];
         $this->branches = [];
         $this->pathParameters = [];
+        $this->fileScopes = [0];
         $this->nextBranches = [];
     }
 
@@ -150,6 +154,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 if ($node instanceof Node\FunctionLike) {
                     $paths = $summarizeReturns ? $this->symbolicParameters($node) : [];
                     $this->pathParameters[] = $paths;
+                    $this->fileScopes[] = spl_object_id($node);
                     $this->taintStack[] = $summarizeReturns
                         ? array_map(static fn(int $position): array => [self::PARAMETER . $position => true], $paths)
                         : $this->inputTaint($node);
@@ -191,6 +196,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                     array_pop($this->taintStack);
                     array_pop($this->returnFrameStack);
                     array_pop($this->pathParameters);
+                    array_pop($this->fileScopes);
                 }
             }, $this->flowBudget);
             $this->flowLimited = $this->flowLimited || $limited;
@@ -272,6 +278,78 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             ? $node->value : null;
     }
 
+    private function fileKey(?Node $path): ?string
+    {
+        if ($path instanceof Expr\ArrayDimFetch && $path->var instanceof Expr\Variable
+            && in_array($path->var->name, ['_GET', '_POST'], true) && $path->dim instanceof Node\Scalar\String_
+            && preg_match('/^[a-z0-9_]{1,60}$/iD', $path->dim->value)) {
+            // Identical selectors in different functions may refer to unrelated files.
+            return self::DYNAMIC_FILE . end($this->fileScopes) . ' $' . $path->var->name . '[' . $path->dim->value . ']';
+        }
+        return $this->literalFile($path);
+    }
+
+    private function rememberFileHandle(string $variable, ?Node $value): void
+    {
+        if (!$this->trackLocalFiles) {
+            return;
+        }
+        $map =& $this->currentTaint();
+        $slot = self::HANDLE . $variable;
+        unset($map[$slot]);
+        if ($value instanceof Expr\ErrorSuppress) {
+            $value = $value->expr;
+        }
+        if (!$value instanceof Expr\FuncCall || !$value->name instanceof Node\Name
+            || $value->name->isRelative() || $value->name->toLowerString() !== 'fopen'
+            || !Utils::hasPositionalArguments($value)) {
+            return;
+        }
+        $file = $this->fileKey($value->args[0]->value ?? null);
+        $mode = $value->args[1]->value ?? null;
+        if ($file !== null && $mode instanceof Node\Scalar\String_ && preg_match('/^[rwaxc][b+t]{0,3}$/D', $mode->value)) {
+            $map[$slot] = [$mode->value . ' ' . $file => true];
+        }
+    }
+
+    private function fileFromHandle(?Node $handle, bool $writing): ?string
+    {
+        if (!$handle instanceof Expr\Variable || !is_string($handle->name)) {
+            return null;
+        }
+        $entries = $this->currentTaint()[self::HANDLE . $handle->name] ?? [];
+        if (count($entries) !== 1) {
+            return null;
+        }
+        [$mode, $file] = explode(' ', array_key_first($entries), 2);
+        return str_contains($mode, '+') || (($mode[0] !== 'r') === $writing) ? $file : null;
+    }
+
+    private function addPersistedWrite(string $file, ?Node $data): bool
+    {
+        $labels = [];
+        $this->collectTaint($data, $labels);
+        $changed = false;
+        foreach ($labels as $label => $_) {
+            if ($label[0] === "\0" || str_starts_with($label, self::PERSISTED) || str_starts_with($label, self::DYNAMIC_FILE)) {
+                continue;
+            }
+            if (!isset($this->persistedWrites[$file]) && count($this->persistedWrites) >= self::MAX_PERSISTED_PATHS) {
+                $this->flowLimited = true;
+                break;
+            }
+            $pathLabel = str_starts_with($file, self::DYNAMIC_FILE)
+                ? self::DYNAMIC_FILE . explode(' ', substr($file, strlen(self::DYNAMIC_FILE)), 2)[1]
+                : self::PERSISTED . $file;
+            $source = $pathLabel . ' from ' . $label;
+            if (!isset($this->persistedWrites[$file][$source])) {
+                $this->persistedWrites[$file][$source] = true;
+                $changed = true;
+            }
+        }
+        return $changed;
+    }
+
     private function recordFileWrite(Expr\FuncCall $call): bool
     {
         if (!$this->trackLocalFiles || !$call->name instanceof Node\Name || $call->name->isRelative()
@@ -279,6 +357,17 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             return false;
         }
         $name = $call->name->toLowerString();
+        if (in_array($name, ['fwrite', 'fputs'], true) && Utils::hasPositionalArguments($call)) {
+            $file = $this->fileFromHandle($call->args[0]->value ?? null, writing: true);
+            if ($file === null) {
+                return false;
+            }
+            if ($this->summarizing) {
+                $this->hasFileWrite = true;
+                return false;
+            }
+            return $this->addPersistedWrite($file, $call->args[1]->value ?? null);
+        }
         $native = $name === 'file_put_contents';
         $effects = $native ? [0 => [1 => true]] : ($this->fileWriters[$name] ?? []);
         if (!$effects || !Utils::hasPositionalArguments($call)) {
@@ -289,7 +378,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         foreach ($effects as $pathIndex => $dataIndexes) {
             $path = $call->args[$pathIndex]->value ?? null;
             if ($this->summarizing) {
-                $this->hasLiteralWrite = $this->hasLiteralWrite || $this->literalFile($path) !== null;
+                $this->hasFileWrite = $this->hasFileWrite || $this->fileKey($path) !== null;
                 $parameter = $this->pathParameter($path);
                 $helper = end($this->returnFrameStack);
                 if ($parameter === null || !is_string($helper)) {
@@ -310,26 +399,10 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 }
                 continue;
             }
-            $file = $this->literalFile($path);
-            if ($file === null) {
-                continue;
-            }
-            foreach ($dataIndexes as $dataIndex => $_) {
-                $labels = [];
-                $this->collectTaint($call->args[$dataIndex]->value ?? null, $labels);
-                foreach ($labels as $label => $_) {
-                    if ($label[0] === "\0" || str_starts_with($label, self::PERSISTED)) {
-                        continue;
-                    }
-                    if (!isset($this->persistedWrites[$file]) && count($this->persistedWrites) >= self::MAX_PERSISTED_PATHS) {
-                        $this->flowLimited = true;
-                        break;
-                    }
-                    $source = self::PERSISTED . $file . ' from ' . $label;
-                    if (!isset($this->persistedWrites[$file][$source])) {
-                        $this->persistedWrites[$file][$source] = true;
-                        $changed = true;
-                    }
+            $file = $this->fileKey($path);
+            if ($file !== null) {
+                foreach ($dataIndexes as $dataIndex => $_) {
+                    $changed = $this->addPersistedWrite($file, $call->args[$dataIndex]->value ?? null) || $changed;
                 }
             }
         }
@@ -339,6 +412,13 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private function collectFileRead(Expr\FuncCall $call, string $name, array &$found): void
     {
         if (!$this->trackLocalFiles) {
+            return;
+        }
+        if (in_array($name, ['fread', 'fgets', 'stream_get_contents'], true) && Utils::hasPositionalArguments($call)) {
+            $file = $this->fileFromHandle($call->args[0]->value ?? null, writing: false);
+            if ($file !== null && !$this->summarizing) {
+                $found += $this->persistedWrites[$file] ?? [];
+            }
             return;
         }
         $paths = $name === 'file_get_contents' ? [0 => true] : ($this->fileReaders[$name] ?? []);
@@ -353,7 +433,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                     $found[self::FILE_READ . $parameter] = true;
                 }
             } else {
-                $file = $this->literalFile($path);
+                $file = $this->fileKey($path);
                 if ($file !== null) {
                     $found += $this->persistedWrites[$file] ?? [];
                 }
@@ -388,6 +468,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         if ($node instanceof Stmt\Function_ || $node instanceof Stmt\ClassMethod
             || $node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
             $this->taintStack[] = $this->inputTaint($node);
+            $this->fileScopes[] = spl_object_id($node);
         }
 
         $this->recordTaint($node);
@@ -407,6 +488,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         ) {
             array_pop($this->frameStack);
             array_pop($this->taintStack);
+            array_pop($this->fileScopes);
         }
         if ($node instanceof Stmt\Namespace_
             || $node instanceof Stmt\Class_
@@ -431,6 +513,13 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private function recordTaint(Node $node): void
     {
         $this->enterTaintBranch($node);
+        if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name
+            && !$node->name->isRelative() && $node->name->toLowerString() === 'fclose') {
+            $handle = $node->args[0]->value ?? null;
+            if ($handle instanceof Expr\Variable && is_string($handle->name)) {
+                $this->rememberFileHandle($handle->name, null);
+            }
+        }
         if ($node instanceof Stmt\Foreach_) {
             $target = $node->valueVar;
             $value = $node->expr;
@@ -447,6 +536,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         }
         if (!$target instanceof Expr\Variable || !is_string($target->name)) {
             return;
+        }
+        if (!$element) {
+            $this->rememberFileHandle($target->name, $node instanceof Expr\Assign ? $value : null);
         }
         $labels = [];
         $this->collectTaint($value, $labels);
@@ -744,6 +836,16 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name && !$node->isFirstClassCallable()) {
             $name = strtolower($node->name->toString());
+            if (in_array($name, ['fread', 'fgets', 'file_get_contents', 'stream_get_contents'], true)
+                && !$node->name->isRelative()) {
+                $origins = [];
+                $this->collectFileRead($node, $name, $origins);
+                $dynamic = array_filter(array_keys($origins), static fn(string $origin): bool => str_starts_with($origin, self::DYNAMIC_FILE));
+                if ($dynamic) {
+                    $this->findings->addSink(new Finding('sink', 'file_readback', $name, $node->getLine(),
+                        $this->currentContext(), 'tainted by ' . implode(', ', $dynamic)));
+                }
+            }
             $category = DangerousCatalog::lookup($name);
             if ($category !== null) {
                 $note = $this->predicateNote($name, $node);

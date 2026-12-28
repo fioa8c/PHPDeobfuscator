@@ -56,6 +56,7 @@ const categoryPriorities = {
     dispatch: 2,
     deser: 2,
     file_write: 2,
+    file_readback: 1,
     network: 2,
     mail: 2,
     header_inj: 2,
@@ -311,11 +312,14 @@ function renderAlert(finding, lineCounts) {
     const directSources = [];
     for (const source of tainted?.split(', ') ?? []) {
         const persisted = source.match(/^persisted file ([a-z0-9_.-]+) from (.+)$/i);
+        const dynamic = source.match(/^dynamic file (\$_(?:GET|POST)\[[a-z0-9_]+\]) from (.+)$/i);
         if (persisted) {
             notes.push(t('taintPersistedFile', {
                 file: persisted[1],
                 source: persisted[2] === 'request body (php://input)' ? t('taintRequestBody') : persisted[2],
             }));
+        } else if (dynamic) {
+            notes.push(t('taintDynamicFile', { selector: dynamic[1], source: dynamic[2] }));
         } else {
             directSources.push(source);
         }

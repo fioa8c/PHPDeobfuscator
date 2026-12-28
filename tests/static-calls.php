@@ -127,6 +127,30 @@ $argumentAlerts = [];
 $argumentCoverage = inspectRiskParts($analyzer->parse($argumentFlow), 'original', $argumentAlerts);
 $argumentAlerts = reportGroups($argumentAlerts);
 
+$dynamicFileSource = <<<'PHP'
+<?php
+function file_fixture($save) {
+    if ($save) {
+        $handle = @fopen($_POST['path'], 'w');
+        fwrite($handle, $_POST['value']);
+        fclose($handle);
+    }
+    $handle = fopen($_POST['path'], 'r');
+    fread($handle, 32);
+    fclose($handle);
+    fread($handle, 32);
+    file_get_contents($_POST['other']);
+}
+function unrelated_fixture() {
+    file_get_contents($_POST['path']);
+}
+PHP;
+$dynamicFileAlerts = [];
+$dynamicFileCoverage = inspectRiskParts($analyzer->parse($dynamicFileSource), 'original', $dynamicFileAlerts);
+$dynamicReadbacks = array_values(array_filter(reportGroups($dynamicFileAlerts), static fn(array $alert): bool =>
+    $alert['category'] === 'file_readback'
+));
+
 $persistentSource = <<<'PHP'
 <?php
 $stored = load_fixture('shared.txt');
@@ -155,6 +179,11 @@ foreach (reportGroups($persistentAlerts) as $alert) {
 }
 
 return [
+    'partial risk scan correlates dynamic file handles without matching closed handles, other paths or scopes' =>
+        $dynamicFileCoverage === ['nodesLimited' => false, 'flowLimited' => false]
+        && count($dynamicReadbacks) === 1 && $dynamicReadbacks[0]['label'] === 'fread'
+        && $dynamicReadbacks[0]['note'] === 'tainted by dynamic file $_POST[path] from $_POST'
+        && array_column($dynamicReadbacks[0]['locations'], 'line') === [9],
     'partial risk scan links matching files across branches and leaves unrelated reads alone' =>
         $persistentCoverage === ['nodesLimited' => false, 'flowLimited' => false]
         && ($persistentByLine[6] ?? null) === 'tainted by persisted file shared.txt from $_POST'
