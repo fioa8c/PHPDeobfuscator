@@ -157,6 +157,16 @@ Open [PHPry on localhost](http://127.0.0.1:8080). Paste PHP or choose a UTF-8 fi
 
 Use the language selector to switch the interface and reports between English and Brazilian Portuguese. PHPry starts with the browser's first supported language and remembers your selection on future visits.
 
+To run the browser regression test used by GitHub Pages, build the static site and run Playwright from the repository root:
+
+```sh
+composer install
+npm --prefix web/browser ci
+npm --prefix web/browser exec -- playwright install --only-shell chromium
+npm --prefix web/browser run build
+npm --prefix web/browser test
+```
+
 The main behavior report summarizes network transfers, file operations, and WordPress callbacks with known effects. For simple local cURL and file handles, the report links the operation to its setup and shows statically known details such as the HTTP method, body configuration, or append mode. A literal destination indication identifies a value that PHPry could resolve without including that value in the summary. Hook registrations and routine option reads are available in the collapsed WordPress context section.
 
 The call inspector models a limited set of expressions, simple static helpers, bounded loops and lookup tables initialized near the top of the file. It infers targets from that initialization state and leaves unsupported expressions unresolved. Behavioral findings describe what the code can do under the inferred targets. Some decoded `eval` blocks use a display syntax that cannot be parsed as PHP, so their findings may have no exact line link.

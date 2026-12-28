@@ -3,13 +3,15 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "node build.mjs"
+        "build": "node build.mjs",
+        "test": "playwright test"
     },
     "dependencies": {
         "@php-wasm/universal": "3.1.72",
         "@php-wasm/web-8-4": "3.1.72"
     },
     "devDependencies": {
+        "@playwright/test": "1.66.1",
         "esbuild": "0.28.2"
     }
 }

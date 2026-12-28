@@ -50,6 +50,10 @@ jobs:
         env:
           PHPRY_API_URL: ${{ vars.PHPRY_API_URL }}
         run: npm --prefix web/browser run build
+      - name: Install Chromium for browser tests
+        run: npm --prefix web/browser exec -- playwright install --with-deps --only-shell chromium
+      - name: Run browser tests
+        run: npm --prefix web/browser test
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: dist

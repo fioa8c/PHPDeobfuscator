@@ -22,4 +22,5 @@
 
 # Browser analyzer build artifacts
 /web/browser/node_modules/
+/web/browser/test-results/
 /dist/
