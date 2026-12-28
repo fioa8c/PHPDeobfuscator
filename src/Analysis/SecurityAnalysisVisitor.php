@@ -54,6 +54,13 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private const PERSISTED = 'persisted file ';
     private const DYNAMIC_FILE = 'dynamic file ';
     private const HANDLE = "\0handle:";
+    private const TEMP_SLOT = "\0temp-slot:";
+    private const TEMP_FILE = "\0temp-file:";
+    private const FILE_CONTENT = "\0file-content:";
+    private const TRANSFER = 'file transfer ';
+    private array $fileSwitches = [];
+    private array $negatedTransfers = [];
+    private array $fileTransferOrigins = [];
     private array $fileScopes = [0];
     private const MAX_PERSISTED_PATHS = 64;
 
@@ -141,6 +148,8 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         $this->branches = [];
         $this->pathParameters = [];
         $this->fileScopes = [0];
+        $this->fileSwitches = [];
+        $this->negatedTransfers = [];
         $this->nextBranches = [];
     }
 
@@ -286,7 +295,41 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             // Identical selectors in different functions may refer to unrelated files.
             return self::DYNAMIC_FILE . end($this->fileScopes) . ' $' . $path->var->name . '[' . $path->dim->value . ']';
         }
+        if ($path instanceof Expr\Variable && is_string($path->name)) {
+            $temporary = $this->currentTaint()[self::TEMP_SLOT . $path->name] ?? [];
+            if (count($temporary) === 1) {
+                return array_key_first($temporary);
+            }
+        }
         return $this->literalFile($path);
+    }
+
+    private function rememberTemporaryFile(string $variable, ?Node $value): void
+    {
+        if (!$this->trackLocalFiles) {
+            return;
+        }
+        if ($value instanceof Expr\ErrorSuppress) {
+            $value = $value->expr;
+        }
+        $aliases = [];
+        if ($value instanceof Expr\Variable && is_string($value->name)) {
+            $aliases = $this->currentTaint()[self::TEMP_SLOT . $value->name] ?? [];
+        } elseif ($value instanceof Expr\FuncCall && $value->name instanceof Node\Name
+            && !$value->name->isRelative() && $value->name->toLowerString() === 'tempnam'
+            && Utils::hasPositionalArguments($value)) {
+            $file = self::TEMP_FILE . spl_object_id($value);
+            $aliases = [$file => true];
+            $map =& $this->currentTaint();
+            unset($map[self::FILE_CONTENT . $file]);
+        }
+        $map =& $this->currentTaint();
+        $slot = self::TEMP_SLOT . $variable;
+        if ($aliases) {
+            $map[$slot] = $aliases;
+        } else {
+            unset($map[$slot]);
+        }
     }
 
     private function rememberFileHandle(string $variable, ?Node $value): void
@@ -327,11 +370,14 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     private function addPersistedWrite(string $file, ?Node $data): bool
     {
+        if (str_starts_with($file, self::TEMP_FILE)) {
+            return false;
+        }
         $labels = [];
         $this->collectTaint($data, $labels);
         $changed = false;
         foreach ($labels as $label => $_) {
-            if ($label[0] === "\0" || str_starts_with($label, self::PERSISTED) || str_starts_with($label, self::DYNAMIC_FILE)) {
+            if ($label[0] === "\0" || str_starts_with($label, self::PERSISTED) || str_starts_with($label, self::DYNAMIC_FILE) || str_starts_with($label, self::TRANSFER)) {
                 continue;
             }
             if (!isset($this->persistedWrites[$file]) && count($this->persistedWrites) >= self::MAX_PERSISTED_PATHS) {
@@ -409,6 +455,83 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         return $changed;
     }
 
+    private function fileContents(string $file): array
+    {
+        $map =& $this->currentTaint();
+        return isset($map[self::FILE_CONTENT . $file]) ? $map[self::FILE_CONTENT . $file] : ($this->persistedWrites[$file] ?? []);
+    }
+
+    private function recordRequestFileEffect(Expr\FuncCall $call): void
+    {
+        if (!$this->trackLocalFiles || $this->summarizing || !$call->name instanceof Node\Name
+            || $call->name->isRelative() || count($call->name->parts) !== 1 || !Utils::hasPositionalArguments($call)) {
+            return;
+        }
+        $name = $call->name->toLowerString();
+        if (!in_array($name, ['copy', 'rename', 'unlink', 'file_put_contents', 'fwrite', 'fputs'], true)) {
+            return;
+        }
+        $first = $call->args[0]->value ?? null;
+        $second = $call->args[1]->value ?? null;
+        $file = in_array($name, ['fwrite', 'fputs'], true) ? $this->fileFromHandle($first, writing: true) : $this->fileKey($first);
+        $map =& $this->currentTaint();
+        if ($name === 'unlink') {
+            if ($file !== null) {
+                $map[self::FILE_CONTENT . $file] = [];
+            }
+            return;
+        }
+        if ($name === 'copy' || $name === 'rename') {
+            $destination = $this->fileKey($second);
+            if ($destination === $file) {
+                return;
+            }
+            $labels = $file === null ? [] : $this->fileContents($file);
+            if ($name === 'rename' && $file !== null) {
+                $map[self::FILE_CONTENT . $file] = [];
+            }
+            if ($destination === null) {
+                return;
+            }
+            if (!$labels && $name === 'copy' && ($file === null || str_starts_with($file, self::DYNAMIC_FILE))) {
+                // A tainted pathname can select the source file. Its contents are
+                // not the input bytes that selected it.
+                $selectors = [];
+                $this->collectTaint($first, $selectors);
+                foreach (array_keys($selectors) as $selector) {
+                    if (str_starts_with($selector, '$_')) {
+                        $labels['request-selected file (' . $selector . ')'] = true;
+                    }
+                }
+            }
+            $origins = [];
+            foreach ($labels as $label => $_) {
+                // Keep the underlying origin without growing a label on each hop.
+                if (preg_match('/^file transfer (?:copy|rename|write)(?: temporary)? from (.+)$/D', $label, $matches)) {
+                    $label = $matches[1];
+                }
+                $temporary = str_starts_with($destination, self::TEMP_FILE) || ($file !== null && str_starts_with($file, self::TEMP_FILE));
+                $origins[self::TRANSFER . $name . ($temporary ? ' temporary' : '') . ' from ' . $label] = true;
+            }
+            $map[self::FILE_CONTENT . $destination] = $origins;
+            $this->fileTransferOrigins = $origins;
+            return;
+        }
+        if ($file !== null && $second !== null) {
+            $labels = [];
+            $this->collectTaint($second, $labels);
+            if (str_starts_with($file, self::TEMP_FILE)) {
+                $origins = [];
+                foreach ($labels as $label => $_) {
+                    $origins[self::TRANSFER . 'write temporary from ' . $label] = true;
+                }
+                $map[self::FILE_CONTENT . $file] = $origins;
+            } elseif (!str_starts_with($file, self::DYNAMIC_FILE)) {
+                $map[self::FILE_CONTENT . $file] = $labels;
+            }
+        }
+    }
+
     private function collectFileRead(Expr\FuncCall $call, string $name, array &$found): void
     {
         if (!$this->trackLocalFiles) {
@@ -417,7 +540,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         if (in_array($name, ['fread', 'fgets', 'stream_get_contents'], true) && Utils::hasPositionalArguments($call)) {
             $file = $this->fileFromHandle($call->args[0]->value ?? null, writing: false);
             if ($file !== null && !$this->summarizing) {
-                $found += $this->persistedWrites[$file] ?? [];
+                $found += $this->fileContents($file);
             }
             return;
         }
@@ -435,7 +558,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             } else {
                 $file = $this->fileKey($path);
                 if ($file !== null) {
-                    $found += $this->persistedWrites[$file] ?? [];
+                    $found += $this->fileContents($file);
                 }
             }
         }
@@ -443,6 +566,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     public function enterNode(Node $node)
     {
+        $this->fileTransferOrigins = [];
         if ($node instanceof Stmt\Namespace_) {
             $this->nameStack[] = ['kind' => 'namespace', 'name' => $node->name ? $node->name->toString() : '', 'line' => $node->getLine()];
         } elseif ($node instanceof Stmt\Class_) {
@@ -513,12 +637,25 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private function recordTaint(Node $node): void
     {
         $this->enterTaintBranch($node);
+        if ($node instanceof Expr\BooleanNot) {
+            $operand = $node->expr instanceof Expr\ErrorSuppress ? $node->expr->expr : $node->expr;
+            if ($operand instanceof Expr\FuncCall) {
+                $this->negatedTransfers[spl_object_id($operand)] = true;
+            }
+        }
         if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name
             && !$node->name->isRelative() && $node->name->toLowerString() === 'fclose') {
             $handle = $node->args[0]->value ?? null;
             if ($handle instanceof Expr\Variable && is_string($handle->name)) {
                 $this->rememberFileHandle($handle->name, null);
             }
+        }
+        if ($node instanceof Expr\FuncCall) {
+            $id = spl_object_id($node);
+            if (!isset($this->negatedTransfers[$id])) {
+                $this->recordRequestFileEffect($node);
+            }
+            unset($this->negatedTransfers[$id]);
         }
         if ($node instanceof Stmt\Foreach_) {
             $target = $node->valueVar;
@@ -538,7 +675,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             return;
         }
         if (!$element) {
-            $this->rememberFileHandle($target->name, $node instanceof Expr\Assign ? $value : null);
+            $assigned = $node instanceof Expr\Assign ? $value : null;
+            $this->rememberFileHandle($target->name, $assigned);
+            $this->rememberTemporaryFile($target->name, $assigned);
         }
         $labels = [];
         $this->collectTaint($value, $labels);
@@ -559,6 +698,11 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     private function enterTaintBranch(Node $node): void
     {
+        if ($node instanceof Stmt\Switch_) {
+            $this->fileSwitches[] = $this->requestFileState();
+        } elseif ($node instanceof Stmt\Case_ && $this->fileSwitches) {
+            $this->restoreRequestFiles(end($this->fileSwitches));
+        }
         if ($node instanceof Stmt\If_) {
             $id = spl_object_id($node);
             $this->branches[$id] = [
@@ -589,6 +733,9 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     private function leaveTaintBranch(Node $node): void
     {
+        if ($node instanceof Stmt\Switch_) {
+            $this->restoreRequestFiles(array_pop($this->fileSwitches));
+        }
         if (!$node instanceof Stmt\If_) {
             return;
         }
@@ -603,6 +750,18 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         }
         $map = $branch['joined'];
         unset($this->branches[$id]);
+    }
+
+    private function requestFileState(): array
+    {
+        return array_filter($this->currentTaint(), static fn(string $key): bool =>
+            str_starts_with($key, self::FILE_CONTENT) || str_starts_with($key, self::TEMP_SLOT), ARRAY_FILTER_USE_KEY);
+    }
+
+    private function restoreRequestFiles(array $files): void
+    {
+        $map =& $this->currentTaint();
+        $map = $files + array_diff_key($map, $this->requestFileState());
     }
 
     private static function endsFlow(array $body): bool
@@ -688,7 +847,11 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     private function taintNote(...$exprs): ?string
     {
-        $found = [];
+        return $this->taintNoteWith([], $exprs);
+    }
+
+    private function taintNoteWith(array $found, array $exprs): ?string
+    {
         foreach ($exprs as $e) {
             if ($e instanceof Node) {
                 $this->collectTaint($e, $found);
@@ -840,7 +1003,8 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                 && !$node->name->isRelative()) {
                 $origins = [];
                 $this->collectFileRead($node, $name, $origins);
-                $dynamic = array_filter(array_keys($origins), static fn(string $origin): bool => str_starts_with($origin, self::DYNAMIC_FILE));
+                $dynamic = array_filter(array_keys($origins), static fn(string $origin): bool =>
+                    str_starts_with($origin, self::DYNAMIC_FILE) || str_starts_with($origin, self::TRANSFER));
                 if ($dynamic) {
                     $this->findings->addSink(new Finding('sink', 'file_readback', $name, $node->getLine(),
                         $this->currentContext(), 'tainted by ' . implode(', ', $dynamic)));
@@ -853,7 +1017,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                     return;
                 }
                 $argExprs = array_map(fn($a) => $a->value, $node->args);
-                $note = self::mergeNote($note, $this->taintNote(...$argExprs));
+                $note = self::mergeNote($note, $this->taintNoteWith($this->fileTransferOrigins, $argExprs));
                 $this->findings->addSink(new Finding(
                     'sink',
                     $category,

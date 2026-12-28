@@ -37,7 +37,8 @@ final class AstWalk
             $descend = $enter($node) !== false;
             // Deep expression chains keep only pending siblings, not a frame per node.
             if ($leave !== null && ($node instanceof Node\FunctionLike || $node instanceof Node\Stmt\ClassLike
-                || $node instanceof Node\Stmt\Namespace_ || $node instanceof Node\Stmt\If_)) {
+                || $node instanceof Node\Stmt\Namespace_ || $node instanceof Node\Stmt\If_
+                || $node instanceof Node\Stmt\Switch_)) {
                 $pending[] = [$node];
             }
             if (!$descend) {
