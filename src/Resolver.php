@@ -55,7 +55,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     private \WeakMap $conditionalOperands;
     /** @var \WeakMap<Expr, array{?array, ?array}> variables written and bound to references */
     private \WeakMap $conditionalWrites;
-    /** @var \WeakMap<Expr, string> which operand of a conditional runs code and was visited */
+    /** @var \WeakMap<Expr, array{string, array<string, ?ValRef>}> the visited operand of a conditional that runs code or writes, and the old values */
     private \WeakMap $conditionalCode;
 
     /** @var array<string, \PhpParser\Node\Stmt\Function_> */
@@ -291,15 +291,27 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         // it as an assignment in the other arm or as a known value afterward.
         $names = [];
         $known = $this->collectMutations($operand, $names);
-        if ($known && !array_diff($names, [self::RUNS_CODE])) {
+        $written = array_values(array_unique(array_diff($names, [self::RUNS_CODE])));
+        if ($known && $this->canUndoWrites($written)) {
             if ($names) {
                 // `$ok && eval(base64_decode(...))`: skipping it would hide the
                 // payload. What the code writes is only known once it is open.
-                $this->conditionalCode[$conditional] = match (true) {
+                $before = [];
+                foreach ($written as $name) {
+                    $value = $this->scope->getVariable($name);
+                    $before[$name] = Utils::copyValue($value);
+                    $value?->setMutable(true);
+                }
+                $this->conditionalCode[$conditional] = [match (true) {
                     $conditional instanceof Expr\Ternary => $operand === $conditional->if ? 'if' : 'else',
                     $conditional instanceof Expr\AssignOp\Coalesce => 'expr',
                     default => 'right',
-                };
+                }, $before];
+                [$previous, $previousAliases] = $this->conditionalWrites[$conditional] ?? [[], []];
+                $this->conditionalWrites[$conditional] = [
+                    $previous !== null ? array_merge($previous, $written) : null,
+                    $previousAliases,
+                ];
             }
             return false;
         }
@@ -314,16 +326,49 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         return true;
     }
 
-    /** The visited operand held code that may not run: whatever it wrote is uncertain. */
+    /**
+     * Whether an operand that writes these variables can be visited and its
+     * writes taken back afterwards. That needs plain variables: a write through
+     * an array, an object or a reference may change others too.
+     */
+    private function canUndoWrites(array $names): bool
+    {
+        foreach ($names as $name) {
+            if (in_array($name, [self::BINDS_REFERENCE, self::DEFINES_CONSTANT, 'GLOBALS', 'this'], true)
+                || isset($this->scope->getSuperGlobals()[$name])) {
+                return false;
+            }
+            $value = $this->scope->getVariable($name);
+            if ($value !== null && !$value instanceof ValRef\ScalarValue && !$value instanceof ValRef\UnknownValRef) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The visited operand may not have run. Its variables get their old values
+     * back, for the other arm (conditionalWrites makes them uncertain after the
+     * whole expression); whatever else its code wrote is uncertain from here on.
+     */
     private function forgetConditionalCode(Expr $conditional): void
     {
         if (!isset($this->conditionalCode[$conditional])) {
             return;
         }
-        $operand = $conditional->{$this->conditionalCode[$conditional]};
+        [$arm, $before] = $this->conditionalCode[$conditional];
+        $operand = $conditional->$arm;
         unset($this->conditionalCode[$conditional]);
+        foreach ($before as $name => $value) {
+            if ($value === null) {
+                $this->scope->unsetVariable($name);
+            } else {
+                $this->scope->setVariable($name, $value);
+            }
+        }
         $names = [];
         $known = $this->collectMutations($operand, $names);
+        $names = array_filter($names, static fn($name) => !array_key_exists($name, $before));
         $aliases = (!$known || in_array(self::BINDS_REFERENCE, $names, true))
             ? $this->conditionalAliases($operand)
             : [];

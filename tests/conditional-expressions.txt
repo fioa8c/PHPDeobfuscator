@@ -87,6 +87,78 @@ $parts = [&$value];
 $flag && ($parts[0] = "after");
 echo $value;
 INPUT
+$t = ["x", "strrev", "base64_decode"];
+$q ? (($v = $t[1]($q)) || 1 ? eval($t[2]("ZWNobyAib3BlbmVkIjs=")) : 0) : "";
+echo $v;
+OUTPUT
+$t = ["x", "strrev", "base64_decode"];
+$q ? ($v = strrev($q)) || 1 ? eval /* PHPDeobfuscator eval output */ {
+    echo "opened";
+} : 0 : "";
+echo $v;
+INPUT
+$name = "old";
+$flag && (($name = base64_decode("c3lzdGVt")) && $name($_GET["c"]));
+echo $name;
+OUTPUT
+$name = "old";
+$flag && (($name = "system") && system($_GET["c"]));
+echo $name;
+INPUT
+$name = "old";
+$out = $flag ? ($name = "a" . "b") . $name : $name . "!";
+echo $name;
+$name = "new";
+echo $name;
+OUTPUT
+$name = "old";
+$out = $flag ? ($name = "ab") . $name : "old!";
+echo $name;
+$name = "new";
+echo "new";
+INPUT
+$name = "old";
+$out = $flag ? $name . "!" : ($name = "a" . "b");
+echo $name;
+OUTPUT
+$name = "old";
+$out = $flag ? "old!" : ($name = "ab");
+echo $name;
+INPUT
+$n = 1;
+$flag && $n++;
+$flag and $n .= "a" . "b";
+echo $n;
+OUTPUT
+$n = 1;
+$flag && $n++;
+$flag and $n .= "ab";
+echo $n;
+INPUT
+$keep = "kept";
+$flag && (($list = explode(",", "a,b")) && print($list[1]));
+echo $keep, $list[0];
+OUTPUT
+$keep = "kept";
+$flag && (($list = array(0 => "a", 1 => "b")) && (print "b"));
+echo "kept", $list[0];
+INPUT
+$x = "old";
+$flag && ($y = "1") && eval(base64_decode("JHggPSAibmV3Ijs="));
+echo $x, $y;
+OUTPUT
+$x = "old";
+$flag && ($y = "1") && ($x = "new");
+echo $x, $y;
+INPUT
+$x = "old";
+$flag ? ($y = "1") . eval($_POST["c"]) : ($z = $x);
+echo $x, $y;
+OUTPUT
+$x = "old";
+$flag ? ($y = "1") . eval($_POST["c"]) : ($z = $x);
+echo $x, $y;
+INPUT
 use function define as set_constant;
 $flag && set_constant('CHECK', 42);
 echo CHECK;
