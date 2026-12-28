@@ -102,7 +102,40 @@ $deepAlerts = [];
 $deepLimited = inspectRiskParts($analyzer->parse($deepSource), 'original', $deepAlerts);
 $deepAlerts = reportGroups($deepAlerts);
 
+$argumentFlow = <<<'PHP'
+<?php
+$body = file_get_contents('php://input');
+$cache = [];
+if ($save) {
+    foreach (explode(',', $body) as $item) {
+        $cache[] = $item;
+        store_fixture(serialize($cache));
+    }
+    exit;
+} else {
+    header('X-Items: ' . count($cache));
+}
+file_put_contents('local.txt', identity_fixture('literal'));
+dispatch_fixture($_SERVER['REMOTE_ADDR']);
+function store_fixture($data) { file_put_contents('stored.txt', $data); }
+function identity_fixture($data) { return $data; }
+function dispatch_fixture($data) { format_fixture($data); }
+function format_fixture($data) { pack('C', $data); }
+identity_fixture($body);
+PHP;
+$argumentAlerts = [];
+$argumentCoverage = inspectRiskParts($analyzer->parse($argumentFlow), 'original', $argumentAlerts);
+$argumentAlerts = reportGroups($argumentAlerts);
+
 return [
+    'partial risk scan follows foreach values, element writes and direct calls without leaking exiting branches' =>
+        $argumentCoverage === ['nodesLimited' => false, 'flowLimited' => false]
+        && array_map(static fn(array $alert): array => [$alert['label'], $alert['note']], $argumentAlerts) === [
+            ['header', 'non-literal arg'],
+            ['file_put_contents', null],
+            ['file_put_contents', 'tainted by request body (php://input)'],
+            ['pack', 'tainted by $_SERVER'],
+        ],
     'partial risk scan traces deep expressions and preserves scope' => $deepLimited === ['nodesLimited' => false, 'flowLimited' => false]
         && array_column($deepAlerts, 'label') === ['file_put_contents', 'unlink']
         && $deepAlerts[0]['note'] === 'tainted by $_POST'

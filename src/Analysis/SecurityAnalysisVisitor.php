@@ -2,6 +2,7 @@
 
 namespace PHPDeobfuscator\Analysis;
 
+use PHPDeobfuscator\Utils;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
@@ -38,6 +39,15 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      * method/closure/arrow (whose returns are not keyed).
      */
     private array $returnFrameStack = [];
+
+    /** @var array<string, Stmt\Function_|null> Unambiguous top-level functions. */
+    private array $functions = [];
+
+    /** @var array<string, array<string, array<string, true>>> Possible origins at direct call sites. */
+    private array $parameterTaint = [];
+
+    private array $exitingBranches = [];
+    private array $nextBranches = [];
 
     /**
      * Stack of name-context entries pushed by Namespace_/Class_/Trait_/Interface_.
@@ -81,15 +91,68 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     public function beforeTraverse(array $nodes)
     {
-        // Give the reporting pass its own flow budget even if summaries reach theirs.
+        foreach ($nodes as $node) {
+            if ($node instanceof Stmt\Namespace_ || $node instanceof Stmt\Use_ || $node instanceof Stmt\GroupUse) {
+                $this->functions = [];
+                break;
+            }
+            if ($node instanceof Stmt\Function_) {
+                $name = $node->name->toLowerString();
+                $this->functions[$name] = array_key_exists($name, $this->functions) ? null : $node;
+            }
+        }
+
+        // Summarize intrinsic returns before propagating call arguments. A tainted
+        // argument at one call site must not mark every return from that function.
         $reportBudget = $this->flowBudget;
+        $this->propagateTaint($nodes, summarizeReturns: true);
+        if ($this->parameterTaint) {
+            $this->propagateTaint($nodes, summarizeReturns: false);
+        }
+        $this->flowBudget = $reportBudget;
+        $this->resetTaintScopes();
+        $this->frameStack = [];
+        $this->nameStack = [];
+        return null;
+    }
+
+    private function resetTaintScopes(): void
+    {
+        $this->taintStack = [[]];
+        $this->returnFrameStack = [];
+        $this->exitingBranches = [];
+        $this->nextBranches = [];
+    }
+
+    private function propagateTaint(array $nodes, bool $summarizeReturns): void
+    {
         for ($iter = 0; $iter < 8; $iter++) {
-            $this->taintStack = [[]];
-            $this->returnFrameStack = [];
+            $this->resetTaintScopes();
             $changed = false;
-            $limited = AstWalk::walk($nodes, function (Node $node) use (&$changed): void {
-                $this->enterReturnTaint($node, $changed);
+            $limited = AstWalk::walk($nodes, function (Node $node) use ($summarizeReturns, &$changed): void {
+                if ($node instanceof Node\FunctionLike) {
+                    $this->taintStack[] = $summarizeReturns ? [] : $this->inputTaint($node);
+                    $this->returnFrameStack[] = $node instanceof Stmt\Function_ ? $node->name->toLowerString() : null;
+                }
+                $this->recordTaint($node);
+                if ($node instanceof Expr\FuncCall) {
+                    $newInputs = $this->recordCallTaint($node);
+                    $changed = $changed || (!$summarizeReturns && $newInputs);
+                }
+                if ($summarizeReturns && $node instanceof Stmt\Return_ && $node->expr !== null) {
+                    $fn = end($this->returnFrameStack);
+                    if (is_string($fn)) {
+                        $labels = [];
+                        $this->collectTaint($node->expr, $labels);
+                        $previous = $this->funcReturnTaint[$fn] ?? [];
+                        if (array_diff_key($labels, $previous)) {
+                            $this->funcReturnTaint[$fn] = $previous + $labels;
+                            $changed = true;
+                        }
+                    }
+                }
             }, function (Node $node): void {
+                $this->leaveTaintBranch($node);
                 if ($node instanceof Node\FunctionLike) {
                     array_pop($this->taintStack);
                     array_pop($this->returnFrameStack);
@@ -97,40 +160,50 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             }, $this->flowBudget);
             $this->flowLimited = $this->flowLimited || $limited;
             if ($limited || !$changed) {
-                break;
+                return;
             }
         }
-        $this->flowLimited = $this->flowLimited || $iter === 8;
-        $this->flowBudget = $reportBudget;
-        // Leave the scope stacks pristine for the real traversal.
-        $this->taintStack = [[]];
-        $this->frameStack = [];
-        $this->returnFrameStack = [];
-        $this->nameStack = [];
-        return null;
+        $this->flowLimited = true;
     }
 
-    private function enterReturnTaint(Node $node, bool &$changed): void
+    private function inputTaint(Node $node): array
     {
-        if ($node instanceof Node\FunctionLike) {
-            $this->taintStack[] = [];
-            $this->returnFrameStack[] = $node instanceof Stmt\Function_ ? strtolower($node->name->toString()) : null;
+        if (!$node instanceof Stmt\Function_) {
+            return [];
         }
+        $name = $node->name->toLowerString();
+        return ($this->functions[$name] ?? null) === $node ? ($this->parameterTaint[$name] ?? []) : [];
+    }
 
-        $this->recordTaint($node);
-        if ($node instanceof Stmt\Return_ && $node->expr !== null) {
-            $fn = end($this->returnFrameStack);
-            if (is_string($fn)) {
-                $labels = [];
-                $this->collectTaint($node->expr, $labels);
-                foreach ($labels as $label => $_) {
-                    if (!isset($this->funcReturnTaint[$fn][$label])) {
-                        $this->funcReturnTaint[$fn][$label] = true;
-                        $changed = true;
-                    }
-                }
+    private function recordCallTaint(Expr\FuncCall $call): bool
+    {
+        if (!$call->name instanceof Node\Name || $call->name->isRelative() || count($call->name->parts) !== 1) {
+            return false;
+        }
+        $name = $call->name->toLowerString();
+        $function = $this->functions[$name] ?? null;
+        if ($function === null || !Utils::hasPositionalArguments($call)) {
+            return false;
+        }
+        $changed = false;
+        foreach ($call->args as $index => $arg) {
+            $param = $function->params[$index] ?? null;
+            if ($param === null || $param->variadic) {
+                break;
+            }
+            if ($param->byRef || !is_string($param->var->name)) {
+                continue;
+            }
+            $variable = $param->var->name;
+            $labels = [];
+            $this->collectTaint($arg->value, $labels);
+            $previous = $this->parameterTaint[$name][$variable] ?? [];
+            if (array_diff_key($labels, $previous)) {
+                $this->parameterTaint[$name][$variable] = $previous + $labels;
+                $changed = true;
             }
         }
+        return $changed;
     }
 
     public function enterNode(Node $node)
@@ -159,7 +232,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         }
         if ($node instanceof Stmt\Function_ || $node instanceof Stmt\ClassMethod
             || $node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
-            $this->taintStack[] = [];
+            $this->taintStack[] = $this->inputTaint($node);
         }
 
         $this->recordTaint($node);
@@ -171,6 +244,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     public function leaveNode(Node $node)
     {
+        $this->leaveTaintBranch($node);
         if ($node instanceof Stmt\Function_
             || $node instanceof Stmt\ClassMethod
             || $node instanceof Expr\Closure
@@ -202,21 +276,76 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      */
     private function recordTaint(Node $node): void
     {
-        if (($node instanceof Expr\Assign || $node instanceof Expr\AssignOp)
-            && $node->var instanceof Expr\Variable && is_string($node->var->name)) {
-            $labels = [];
-            $this->collectTaint($node->expr, $labels);
-            if ($node instanceof Expr\AssignOp) {
-                // `$x .= f($_GET)` keeps whatever $x already carried.
-                $labels += $this->currentTaint()[$node->var->name] ?? [];
-            }
-            $map =& $this->currentTaint();
-            if ($labels) {
-                $map[$node->var->name] = $labels;
-            } else {
-                unset($map[$node->var->name]);
+        $this->enterTaintBranch($node);
+        if ($node instanceof Stmt\Foreach_) {
+            $target = $node->valueVar;
+            $value = $node->expr;
+        } elseif ($node instanceof Expr\Assign || $node instanceof Expr\AssignOp) {
+            $target = $node->var;
+            $value = $node->expr;
+        } else {
+            return;
+        }
+
+        $element = $target instanceof Expr\ArrayDimFetch;
+        if ($element) {
+            $target = $target->var;
+        }
+        if (!$target instanceof Expr\Variable || !is_string($target->name)) {
+            return;
+        }
+        $labels = [];
+        $this->collectTaint($value, $labels);
+        $map =& $this->currentTaint();
+        if ($element || $node instanceof Expr\AssignOp) {
+            // An element write or compound assignment preserves existing origins.
+            $labels += $map[$target->name] ?? [];
+        }
+        if ($labels) {
+            $map[$target->name] = $labels;
+        } else {
+            unset($map[$target->name]);
+        }
+    }
+
+    private function enterTaintBranch(Node $node): void
+    {
+        if ($node instanceof Stmt\ElseIf_ || $node instanceof Stmt\Else_) {
+            $id = spl_object_id($node);
+            if (isset($this->nextBranches[$id])) {
+                $this->restoreTaintBranch($this->nextBranches[$id]);
+                unset($this->nextBranches[$id]);
             }
         }
+        if (!$node instanceof Stmt\If_ || !$node->stmts) {
+            return;
+        }
+        $last = $node->stmts[count($node->stmts) - 1];
+        if (!$last instanceof Stmt\Return_ && !($last instanceof Stmt\Expression && $last->expr instanceof Expr\Exit_)) {
+            return;
+        }
+        // Values assigned in a branch that returns or exits cannot reach its
+        // alternatives or the continuation after the if.
+        $id = spl_object_id($node);
+        $this->exitingBranches[$id] = $this->currentTaint();
+        $next = $node->elseifs[0] ?? $node->else;
+        if ($next !== null) {
+            $this->nextBranches[spl_object_id($next)] = $id;
+        }
+    }
+
+    private function leaveTaintBranch(Node $node): void
+    {
+        if ($node instanceof Stmt\If_ && isset($this->exitingBranches[spl_object_id($node)])) {
+            $this->restoreTaintBranch(spl_object_id($node));
+        }
+    }
+
+    private function restoreTaintBranch(int $id): void
+    {
+        $map =& $this->currentTaint();
+        $map = $this->exitingBranches[$id];
+        unset($this->exitingBranches[$id]);
     }
 
     /**

@@ -8,13 +8,13 @@ use PhpParser\Node;
 final class AstWalk
 {
     /** Return true if the node budget prevented a visit. */
-    public static function walk(array $tree, callable $enter, ?callable $leaveScope = null, ?int &$remaining = null): bool
+    public static function walk(array $tree, callable $enter, ?callable $leave = null, ?int &$remaining = null): bool
     {
         $pending = [self::nodes($tree)];
         while ($pending) {
             $node = array_pop($pending);
             if (is_array($node)) {
-                $leaveScope($node[0]);
+                $leave($node[0]);
                 continue;
             }
             if ($node instanceof \Generator) {
@@ -36,8 +36,8 @@ final class AstWalk
             }
             $descend = $enter($node) !== false;
             // Deep expression chains keep only pending siblings, not a frame per node.
-            if ($leaveScope !== null && ($node instanceof Node\FunctionLike || $node instanceof Node\Stmt\ClassLike
-                || $node instanceof Node\Stmt\Namespace_)) {
+            if ($leave !== null && ($node instanceof Node\FunctionLike || $node instanceof Node\Stmt\ClassLike
+                || $node instanceof Node\Stmt\Namespace_ || $node instanceof Node\Stmt\If_)) {
                 $pending[] = [$node];
             }
             if (!$descend) {
