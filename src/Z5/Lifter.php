@@ -133,8 +133,11 @@ final class Lifter
             [$at, $state, $this->out[]] = array_pop($this->pending);
             [$this->stack, $this->quiet, $this->result, $this->known] = $state;
             while (true) {
-                if (++$this->steps > $limit || $kept > self::MAX_KNOWN) {
-                    throw new UnsupportedProgram('its jumps are too complex');
+                if (++$this->steps > $limit) {
+                    throw new UnsupportedProgram('its jumps take too many steps to follow');
+                }
+                if ($kept > self::MAX_KNOWN) {
+                    throw new UnsupportedProgram('it keeps too many values in registers');
                 }
                 if (isset($this->done[$at])) {
                     $this->join($at);

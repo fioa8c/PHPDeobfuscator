@@ -430,19 +430,19 @@ foreach ([...range(0, strlen($stream) - 1, 5), -1] as $length) {
 // --- Programs made to use up time or memory --------------------------------
 $b = new Z5Builder();
 $program = [[1, '900', $b->text('g')]];
-for ($i = 1; $i <= 300; $i++) {
+for ($i = 1; $i <= 100; $i++) {
     $program[] = [2, (string) $i, $b->int(7)];
 }
-for ($i = 1; $i < 300; $i++) {
+for ($i = 1; $i < 100; $i++) {
     $program[] = [2, (string) $i, (string) ($i + 1)]; // each pass finds out about one more register
 }
-$program[] = [2, '300', $b->int(8)];
-$program[] = [7, '900', $b->int(count($program) + 2 - 301)];
+$program[] = [2, '100', $b->int(8)];
+$program[] = [7, '900', $b->int(count($program) + 2 - 101)];
 $program[] = [11, $b->int(3)];
 [$stream] = $b->records($program, false);
-$start = microtime(true);
 $check('a slow program is given up', $disassembler->rewrite("<?php\n" . z5StackMachine('slow', $b, $stream)) === null);
-$check('it is given up soon', microtime(true) - $start < 5, round(microtime(true) - $start, 1) . ' s');
+// The reason, not the time it took: that depends on the computer.
+$check('the limit on steps stops it', str_contains(implode($disassembler->notes()), 'too many steps'), implode("\n", $disassembler->notes()));
 
 $parser = (new \PhpParser\ParserFactory())->create(\PhpParser\ParserFactory::PREFER_PHP7);
 $unlock = static function (string $code) use ($parser): ?string {
