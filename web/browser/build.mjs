@@ -44,7 +44,7 @@ for (const path of ['src', 'vendor', 'web/analyze-source.php', 'web/report.php',
 
 await mkdir(browser, { recursive: true });
 const publicDir = join(repo, 'web/public');
-for (const name of ['style.css', 'app.js', 'diff.mjs']) {
+for (const name of ['style.css', 'app.js', 'diff.mjs', 'messages.mjs']) {
     await copyFile(join(publicDir, name), join(output, name));
 }
 const html = (await readFile(join(publicDir, 'index.html'), 'utf8'))

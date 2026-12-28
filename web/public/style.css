@@ -15,7 +15,8 @@
 body, p, h1, h2, pre { margin: 0; }
 .frame { width: min(1360px, calc(100% - 64px)); margin-inline: auto; }
 .shell { background: white; border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; justify-content: space-between; min-height: 57px; }
+.brand { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 57px; padding-block: 6px; }
+.brand .actions { justify-content: flex-end; }
 .brand a { color: var(--muted); text-underline-offset: 3px; }
 .wordmark { font-size: 16px; font-weight: 650; }
 .mark { font: 600 15px var(--code); margin-right: 3px; }
@@ -148,5 +149,5 @@ button:disabled { cursor: default; opacity: .55; }
     padding: 13px 14px;
     font-weight: 650;
 }
-.call-heading span { float: right; color: var(--muted); font-size: 12px; font-weight: 400; }
+.call-heading > span[id] { float: right; color: var(--muted); font-size: 12px; font-weight: 400; }
 .call-heading + .empty { padding-top: 0; }

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="phpry-api" content="./analyze.php">
     <meta name="phpry-browser-worker" content="">
-    <title>PHPry · Análise de PHP</title>
+    <title data-i18n="pageTitle">PHPry · Análise de PHP</title>
     <link rel="stylesheet" href="./style.css">
     <script src="./app.js" type="module"></script>
 </head>
@@ -13,40 +13,46 @@
     <header class="shell">
         <div class="frame brand">
             <span class="wordmark"><span class="mark" aria-hidden="true">&lt;?</span> PHPry</span>
-            <a href="https://github.com/fioa8c/PHPry">Código-fonte</a>
+            <div class="actions">
+                <select id="language" aria-label="Idioma" data-i18n-label="language" hidden>
+                    <option value="pt-BR" lang="pt-BR">Português (Brasil)</option>
+                    <option value="en" lang="en">English</option>
+                </select>
+                <a href="https://github.com/fioa8c/PHPry" data-i18n="sourceLink">Código-fonte</a>
+            </div>
         </div>
     </header>
     <main class="frame">
         <form id="analysis">
             <div class="titlebar">
                 <div>
-                    <h1>Análise de PHP</h1>
-                    <p>Cole um trecho com a tag de abertura ou abra um arquivo PHP.</p>
+                    <h1 data-i18n="heading">Análise de PHP</h1>
+                    <p data-i18n="instructions">Cole um trecho com a tag de abertura ou abra um arquivo PHP.</p>
                 </div>
                 <div class="actions">
-                    <select id="analysis-mode" aria-label="Onde analisar" hidden>
-                        <option value="browser">No navegador</option>
-                        <option value="server">Na API</option>
+                    <select id="analysis-mode" aria-label="Onde analisar" data-i18n-label="analysisMode" hidden>
+                        <option value="browser" data-i18n="browserMode">No navegador</option>
+                        <option value="server" data-i18n="serverMode">Na API</option>
                     </select>
-                    <button type="button" id="example">Carregar exemplo</button>
-                    <button type="button" id="choose-file">Abrir arquivo</button>
+                    <button type="button" id="example" data-i18n="loadExample">Carregar exemplo</button>
+                    <button type="button" id="choose-file" data-i18n="openFile">Abrir arquivo</button>
                     <input type="file" id="file" accept=".php,.phtml,.inc,.txt" hidden>
-                    <button class="primary" id="submit">Analisar código</button>
+                    <button class="primary" id="submit" data-i18n="analyze">Analisar código</button>
                 </div>
             </div>
-            <ol class="stages" aria-label="Etapas da análise">
-                <li data-stage="parse">Ler código</li>
-                <li data-stage="decode">Decodificar</li>
-                <li data-stage="inspect">Identificar riscos</li>
+            <ol class="stages" aria-label="Etapas da análise" data-i18n-label="stages">
+                <li data-stage="parse" data-i18n="parse">Ler código</li>
+                <li data-stage="decode" data-i18n="decode">Decodificar</li>
+                <li data-stage="inspect" data-i18n="inspect">Identificar riscos</li>
             </ol>
             <p id="status" role="status" class="status">Pronto para analisar.</p>
             <div class="panes">
                 <section class="panel" aria-labelledby="original-title">
                     <div class="panel-heading">
-                        <h2 id="original-title"><label for="source">Código original</label></h2>
+                        <h2 id="original-title"><label for="source" data-i18n="originalCode">Código original</label></h2>
                         <div class="panel-actions">
-                            <span id="filename">Trecho PHP</span>
-                            <button type="button" id="edit-original" hidden>Editar</button>
+                            <span id="filename" data-i18n="snippetName">Trecho PHP</span>
+                            <button type="button" id="edit-original" hidden data-i18n="edit">Editar</button>
                         </div>
                     </div>
                     <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" placeholder="&lt;?php"></textarea>
@@ -54,42 +60,42 @@
                 </section>
                 <section class="panel" aria-labelledby="decoded-title">
                     <div class="panel-heading">
-                        <h2 id="decoded-title">Código decodificado</h2>
-                        <button type="button" id="copy" disabled>Copiar código</button>
+                        <h2 id="decoded-title" data-i18n="decodedCode">Código decodificado</h2>
+                        <button type="button" id="copy" disabled data-i18n="copy">Copiar código</button>
                     </div>
-                    <p id="empty-output" class="empty">O resultado da análise aparece aqui.</p>
+                    <p id="empty-output" class="empty" data-i18n="emptyOutput">O resultado da análise aparece aqui.</p>
                     <pre id="output" aria-labelledby="decoded-title" tabindex="0" hidden><code id="decoded-code"></code></pre>
                 </section>
             </div>
             <p id="diff-summary" class="diff-summary" hidden>
-                <span class="diff-key before">Alterado no original</span>
-                <span class="diff-key after">Alterado no decodificado</span>
+                <span class="diff-key before" data-i18n="changedOriginal">Alterado no original</span>
+                <span class="diff-key after" data-i18n="changedDecoded">Alterado no decodificado</span>
                 <span id="inferred-changes"></span>
             </p>
         </form>
         <section id="behavior-panel" class="panel risks" aria-labelledby="behavior-title" hidden>
             <div class="panel-heading">
-                <h2 id="behavior-title">Comportamento identificado</h2>
+                <h2 id="behavior-title" data-i18n="behaviorTitle">Comportamento identificado</h2>
                 <span id="behavior-count"></span>
             </div>
             <ul class="report-list" id="behaviors"></ul>
         </section>
         <details id="context-panel" class="panel risks" hidden>
-            <summary class="call-heading">Contexto do WordPress <span id="context-count"></span></summary>
-            <p class="empty">Registros de hooks e leituras que ajudam a localizar o código.</p>
+            <summary class="call-heading"><span data-i18n="contextTitle">Contexto do WordPress</span> <span id="context-count"></span></summary>
+            <p class="empty" data-i18n="contextDescription">Registros de hooks e leituras que ajudam a localizar o código.</p>
             <ul class="report-list" id="context-items"></ul>
         </details>
         <section class="panel risks" aria-labelledby="risks-title">
             <div class="panel-heading">
-                <h2 id="risks-title">Alertas de risco</h2>
+                <h2 id="risks-title" data-i18n="risksTitle">Alertas de risco</h2>
                 <span id="alert-count"></span>
             </div>
             <p id="risk-status" class="empty">As sugestões de revisão aparecem após a análise estática.</p>
             <ul class="report-list" id="alerts"></ul>
         </section>
         <details id="call-panel" class="panel risks" hidden>
-            <summary class="call-heading">Destinos de chamadas indiretas <span id="call-count"></span></summary>
-            <p class="empty">Destinos inferidos a partir dos valores disponíveis na inicialização do código.</p>
+            <summary class="call-heading"><span data-i18n="callsTitle">Destinos de chamadas indiretas</span> <span id="call-count"></span></summary>
+            <p class="empty" data-i18n="callsDescription">Destinos inferidos a partir dos valores disponíveis na inicialização do código.</p>
             <ul class="report-list" id="calls"></ul>
         </details>
     </main>
