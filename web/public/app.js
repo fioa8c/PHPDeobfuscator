@@ -310,6 +310,9 @@ function renderAlert(finding, lineCounts) {
     const { category, tainted, priority } = describe(finding);
     const readback = category === 'file_readback' && tainted?.includes('file transfer ');
     const notes = [t(readback ? 'suggestion_transfer_readback' : 'suggestion_' + category)];
+    if (finding.note?.split('; ').includes('source and destination use concatenated paths')) {
+        notes.push(t('concatenatedFilePaths'));
+    }
     const directSources = [];
     for (const source of tainted?.split(', ') ?? []) {
         const persisted = source.match(/^persisted file ([a-z0-9_.-]+) from (.+)$/i);

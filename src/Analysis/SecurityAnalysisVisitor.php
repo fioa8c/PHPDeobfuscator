@@ -54,6 +54,10 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
     private const PERSISTED = 'persisted file ';
     private const DYNAMIC_FILE = 'dynamic file ';
     private const HANDLE = "\0handle:";
+    private const CONCAT_FILE = "\0concat-file:";
+    private const CONCAT_PARTS = 24;
+    private array $pathVersions = [[]];
+
     private const TEMP_SLOT = "\0temp-slot:";
     private const TEMP_FILE = "\0temp-file:";
     private const FILE_CONTENT = "\0file-content:";
@@ -148,6 +152,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
         $this->branches = [];
         $this->pathParameters = [];
         $this->fileScopes = [0];
+        $this->pathVersions = [[]];
         $this->fileSwitches = [];
         $this->negatedTransfers = [];
         $this->nextBranches = [];
@@ -164,6 +169,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                     $paths = $summarizeReturns ? $this->symbolicParameters($node) : [];
                     $this->pathParameters[] = $paths;
                     $this->fileScopes[] = spl_object_id($node);
+                    $this->pathVersions[] = [];
                     $this->taintStack[] = $summarizeReturns
                         ? array_map(static fn(int $position): array => [self::PARAMETER . $position => true], $paths)
                         : $this->inputTaint($node);
@@ -206,6 +212,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                     array_pop($this->returnFrameStack);
                     array_pop($this->pathParameters);
                     array_pop($this->fileScopes);
+                    array_pop($this->pathVersions);
                 }
             }, $this->flowBudget);
             $this->flowLimited = $this->flowLimited || $limited;
@@ -282,13 +289,69 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     private function literalFile(?Node $node): ?string
     {
-        // Match exact names for ordinary local files only, never stream wrappers or ambiguous paths.
-        return $node instanceof Node\Scalar\String_ && preg_match('/^[a-z0-9_][a-z0-9_.-]{0,119}$/iD', $node->value)
-            ? $node->value : null;
+        return $node instanceof Node\Scalar\String_ ? $this->localPath($node->value) : null;
+    }
+
+    private function localPath(string $path): ?string
+    {
+        // Match ordinary paths, excluding stream schemes and traversal components.
+        if (strlen($path) > 120 || !preg_match('~^(?:/|\./)?[a-z0-9_][a-z0-9_.-]*(?:/[a-z0-9_][a-z0-9_.-]*)*$~iD', $path)) {
+            return null;
+        }
+        return str_starts_with($path, './') ? substr($path, 2) : $path;
+    }
+
+    private function composedFile(Expr\BinaryOp\Concat $path): ?string
+    {
+        $pending = [$path];
+        $parts = [];
+        $literal = '';
+        $symbolic = false;
+        $budget = self::CONCAT_PARTS;
+        $versions = $this->pathVersions[count($this->pathVersions) - 1];
+        while ($pending && $budget-- > 0) {
+            $part = array_pop($pending);
+            if ($part instanceof Expr\BinaryOp\Concat) {
+                $pending[] = $part->right;
+                $pending[] = $part->left;
+                continue;
+            }
+            if ($part instanceof Node\Scalar\String_ && strlen($part->value) <= 120
+                && preg_match('~^[a-z0-9_./-]*$~iD', $part->value)) {
+                $literal .= $part->value;
+                continue;
+            }
+            if ($part instanceof Expr\Variable && is_string($part->name)) {
+                $base = $part->name;
+                $key = null;
+            } elseif ($part instanceof Expr\ArrayDimFetch && $part->var instanceof Expr\Variable
+                && in_array($part->var->name, ['_GET', '_POST', '_SESSION', 'GLOBALS'], true)
+                && $part->dim instanceof Node\Scalar\String_ && preg_match('/^[a-z0-9_]{1,60}$/iD', $part->dim->value)) {
+                $base = $part->var->name;
+                $key = $part->dim->value;
+            } else {
+                return null;
+            }
+            $symbolic = true;
+            $parts[] = [$literal, $base, $key, $versions[$base] ?? 0];
+            $literal = '';
+        }
+        if ($pending) {
+            return null;
+        }
+        if (!$symbolic) {
+            return $this->localPath($literal);
+        }
+        // Keep symbolic matches within one scope and invalidate them on reassignment.
+        $parts[] = $literal;
+        return self::CONCAT_FILE . serialize([end($this->fileScopes), $versions["\0cwd"] ?? 0, $parts]);
     }
 
     private function fileKey(?Node $path): ?string
     {
+        if ($path instanceof Expr\BinaryOp\Concat) {
+            return $this->composedFile($path);
+        }
         if ($path instanceof Expr\ArrayDimFetch && $path->var instanceof Expr\Variable
             && in_array($path->var->name, ['_GET', '_POST'], true) && $path->dim instanceof Node\Scalar\String_
             && preg_match('/^[a-z0-9_]{1,60}$/iD', $path->dim->value)) {
@@ -370,7 +433,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
 
     private function addPersistedWrite(string $file, ?Node $data): bool
     {
-        if (str_starts_with($file, self::TEMP_FILE)) {
+        if (str_starts_with($file, self::TEMP_FILE) || str_starts_with($file, self::CONCAT_FILE)) {
             return false;
         }
         $labels = [];
@@ -493,7 +556,8 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             if ($destination === null) {
                 return;
             }
-            if (!$labels && $name === 'copy' && ($file === null || str_starts_with($file, self::DYNAMIC_FILE))) {
+            if (!$labels && $name === 'copy' && ($file === null || str_starts_with($file, self::DYNAMIC_FILE)
+                || str_starts_with($file, self::CONCAT_FILE))) {
                 // A tainted pathname can select the source file. Its contents are
                 // not the input bytes that selected it.
                 $selectors = [];
@@ -593,6 +657,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             || $node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
             $this->taintStack[] = $this->inputTaint($node);
             $this->fileScopes[] = spl_object_id($node);
+            $this->pathVersions[] = [];
         }
 
         $this->recordTaint($node);
@@ -613,6 +678,7 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
             array_pop($this->frameStack);
             array_pop($this->taintStack);
             array_pop($this->fileScopes);
+            array_pop($this->pathVersions);
         }
         if ($node instanceof Stmt\Namespace_
             || $node instanceof Stmt\Class_
@@ -634,9 +700,35 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
      * sink that reads the variable can be flagged. Best-effort: it follows
      * traversal (document) order, merging the possible values at if branches.
      */
+    private function versionPathInputs(Node $node): void
+    {
+        $index = count($this->pathVersions) - 1;
+        if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name && !$node->name->isRelative()
+            && in_array($node->name->toLowerString(), ['chdir', 'chroot'], true)) {
+            $this->pathVersions[$index]["\0cwd"] = spl_object_id($node);
+        }
+        $targets = match (true) {
+            $node instanceof Expr\Assign, $node instanceof Expr\AssignOp, $node instanceof Expr\AssignRef,
+            $node instanceof Expr\PreInc, $node instanceof Expr\PostInc,
+            $node instanceof Expr\PreDec, $node instanceof Expr\PostDec => [$node->var],
+            $node instanceof Stmt\Foreach_ => [$node->valueVar, $node->keyVar],
+            $node instanceof Stmt\Unset_ => $node->vars,
+            default => [],
+        };
+        foreach ($targets as $target) {
+            while ($target instanceof Expr\ArrayDimFetch) {
+                $target = $target->var;
+            }
+            if ($target instanceof Expr\Variable && is_string($target->name)) {
+                $this->pathVersions[$index][$target->name] = spl_object_id($node);
+            }
+        }
+    }
+
     private function recordTaint(Node $node): void
     {
         $this->enterTaintBranch($node);
+        $this->versionPathInputs($node);
         if ($node instanceof Expr\BooleanNot) {
             $operand = $node->expr instanceof Expr\ErrorSuppress ? $node->expr->expr : $node->expr;
             if ($operand instanceof Expr\FuncCall) {
@@ -1017,6 +1109,15 @@ class SecurityAnalysisVisitor extends \PhpParser\NodeVisitorAbstract
                     return;
                 }
                 $argExprs = array_map(fn($a) => $a->value, $node->args);
+                if ($this->trackLocalFiles && in_array($name, ['copy', 'rename'], true)
+                    && !$node->name->isRelative() && Utils::hasPositionalArguments($node)) {
+                    $source = $argExprs[0] ?? null;
+                    $destination = $argExprs[1] ?? null;
+                    if ($source instanceof Expr\BinaryOp\Concat && $destination instanceof Expr\BinaryOp\Concat
+                        && $this->composedFile($source) !== null && $this->composedFile($destination) !== null) {
+                        $note = self::mergeNote($note, 'source and destination use concatenated paths');
+                    }
+                }
                 $note = self::mergeNote($note, $this->taintNoteWith($this->fileTransferOrigins, $argExprs));
                 $this->findings->addSink(new Finding(
                     'sink',

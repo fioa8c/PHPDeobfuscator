@@ -177,6 +177,32 @@ foreach (reportGroups($transferAlerts) as $alert) {
     }
 }
 
+$concatSource = <<<'PHP'
+<?php
+function path_fixture($base, $name, $other) {
+    file_put_contents($base . ($name . '.txt'), $_POST['body']);
+    copy(($base . $name) . '.txt', $base . '/copy.txt');
+    rename($base . '/copy.txt', $base . '/moved.txt');
+    file_get_contents($base . '/moved.txt');
+    file_get_contents($base . '/copy.txt');
+    $base = $other;
+    file_get_contents($base . '/moved.txt');
+    $out = fopen('cache' . '/literal.txt', 'w');
+    fwrite($out, $_POST['body']);
+    rename('cache/literal.txt', $base . '/second.txt');
+    file_get_contents($base . '/second.txt');
+}
+PHP;
+$concatAlerts = [];
+$concatCoverage = inspectRiskParts($analyzer->parse($concatSource), 'original', $concatAlerts);
+$concatReads = [];
+foreach (reportGroups($concatAlerts) as $alert) {
+    if ($alert['category'] === 'file_readback') {
+        array_push($concatReads, ...array_column($alert['locations'], 'line'));
+    }
+}
+sort($concatReads);
+
 $persistentSource = <<<'PHP'
 <?php
 $stored = load_fixture('shared.txt');
@@ -205,6 +231,8 @@ foreach (reportGroups($persistentAlerts) as $alert) {
 }
 
 return [
+    'partial risk scan matches concatenated paths and invalidates reassigned components' =>
+        $concatCoverage === ['nodesLimited' => false, 'flowLimited' => false] && $concatReads === [6, 13],
     'partial risk scan follows copied and renamed temporary content without retaining removed paths' =>
         $transferCoverage === ['nodesLimited' => false, 'flowLimited' => false] && $transferReadbacks === [
             5 => 'tainted by file transfer copy temporary from request-selected file ($_POST)',
