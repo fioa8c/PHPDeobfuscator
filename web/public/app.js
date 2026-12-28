@@ -1,5 +1,7 @@
 import { changedSpan, compareLines } from './diff.mjs';
+import { formatNumber, preferredLanguage, setLanguage, t } from './messages.mjs';
 
+const languageSelect = document.querySelector('#language');
 const form = document.querySelector('#analysis');
 const source = document.querySelector('#source');
 const submit = document.querySelector('#submit');
@@ -22,8 +24,8 @@ const alerts = document.querySelector('#alerts');
 const alertCount = document.querySelector('#alert-count');
 const steps = [...document.querySelectorAll('[data-stage]')];
 const inputLimits = {
-    browser: { bytes: 2 * 1024 * 1024, lines: 120000, label: '2 MiB e 120.000 linhas' },
-    server: { bytes: 256 * 1024, lines: 20001, label: '256 KiB e 20.001 linhas' },
+    browser: { bytes: 2 * 1024 * 1024, lines: 120000, size: '2 MiB' },
+    server: { bytes: 256 * 1024, lines: 20001, size: '256 KiB' },
 };
 const originalPreviewLines = 20001;
 const apiEndpoint = document.querySelector('meta[name="phpry-api"]').content;
@@ -34,19 +36,6 @@ mode.value = browserAvailable ? 'browser' : 'server';
 mode.hidden = !(browserAvailable && apiEndpoint);
 let localFile;
 
-function readyMessage() {
-    if (mode.value === 'browser') {
-        const encoding = localFile?.notUtf8 ? ' A visualização substitui bytes inválidos em UTF-8.' : '';
-        return 'A análise roda neste navegador. Limite de ' + inputLimits.browser.label + '.' + encoding;
-    }
-    return apiEndpoint
-        ? 'O código será enviado à API. Limite de 256 KiB por arquivo.'
-        : 'A API de análise ainda está aguardando configuração.';
-}
-
-function inputLimitMessage(limits) {
-    return 'Use até ' + limits.label + ' por análise.';
-}
 const behaviorPanel = document.querySelector('#behavior-panel');
 const behaviors = document.querySelector('#behaviors');
 const behaviorCount = document.querySelector('#behavior-count');
@@ -60,64 +49,52 @@ let decoded = '';
 let selectedLine;
 let codeLines = {};
 
-const categories = {
-    code_exec: ['Execução de PHP', 'Verifique a origem do código passado para execução.', 3],
-    os_exec: ['Comando do sistema', 'Revise como o comando e seus argumentos são construídos.', 3],
-    dynamic_inc: ['Inclusão dinâmica', 'Verifique se o caminho vem de uma lista de arquivos permitidos.', 2],
-    dispatch: ['Chamada dinâmica', 'Identifique quais funções ou métodos podem ser chamados.', 2],
-    deser: ['Desserialização', 'Verifique se os dados têm origem confiável e se classes precisam ser instanciadas.', 2],
-    file_write: ['Alteração de arquivo', 'Revise quem pode acionar a operação e quais caminhos podem ser alterados.', 2],
-    network: ['Conexão de rede', 'Confirme os destinos possíveis e quais dados podem ser enviados.', 2],
-    mail: ['Envio de e-mail', 'Confirme os destinatários e a origem dos campos da mensagem.', 2],
-    header_inj: ['Cabeçalho dinâmico', 'Verifique como a aplicação valida o valor do cabeçalho.', 2],
-    obfusc: ['Transformação de dados', 'Leia o conteúdo decodificado e como ele é usado.', 1],
+const categoryPriorities = {
+    code_exec: 3,
+    os_exec: 3,
+    dynamic_inc: 2,
+    dispatch: 2,
+    deser: 2,
+    file_write: 2,
+    network: 2,
+    mail: 2,
+    header_inj: 2,
+    obfusc: 1,
 };
-const behaviorLabels = {
-    user_meta: 'Lê metadados de usuário',
-    option_read: 'Lê uma opção do site',
-    remote_get: 'Faz uma requisição HTTP',
-    remote_post: 'Envia uma requisição HTTP',
-    http_request: 'Faz uma requisição HTTP',
-    curl_transfer: 'Executa uma transferência cURL',
-    network_connect: 'Abre uma conexão de rede',
-    file_write: 'Grava dados em um arquivo',
-    stream_write: 'Grava dados em um fluxo',
-    file_delete: 'Remove um arquivo',
-    file_move: 'Move ou renomeia um arquivo',
-    file_copy: 'Copia um arquivo',
-    file_permissions: 'Altera permissões de um arquivo',
-    remote_body: 'Lê o corpo da resposta HTTP',
-    remote_body_output: 'Escreve o corpo da resposta HTTP na página',
-    page_head: 'Registra um callback no cabeçalho da página',
-    page_footer: 'Registra um callback no rodapé da página',
-    page_output: 'Escreve conteúdo na página',
-    user_query: 'Intercepta a consulta de usuários',
-    user_query_write: 'Altera a consulta de usuários',
-    plugin_list: 'Filtra a lista de plugins',
-    plugin_list_remove: 'Remove um item da lista de plugins',
-    plugin_updates: 'Filtra informações de atualização de plugins',
-    plugin_updates_remove: 'Remove entradas da lista de atualizações de plugins',
-    user_counts: 'Filtra as visualizações da lista de usuários',
-    user_counts_write: 'Altera valores nas visualizações da lista de usuários',
-    hook: 'Registra um hook do WordPress',
-};
-const errors = {
-    empty: 'Cole um trecho ou abra um arquivo PHP.',
-    output_limit: 'O código decodificado excedeu o limite de saída. Analise um trecho menor.',
-    timeout: 'A análise excedeu o limite de tempo. Tente um trecho menor.',
-    analysis_failed: 'Não foi possível concluir a análise do código.',
-    connection: browserAvailable
-        ? 'A API não respondeu. O modo No navegador analisa o trecho localmente.'
-        : 'Não foi possível acessar o serviço de análise.',
-    blocked: 'A hospedagem recusou o envio antes da análise.',
-    browser_failed: 'Não foi possível iniciar ou concluir a análise no navegador.',
-    encoding: 'Abra um arquivo de texto com codificação UTF-8.',
-    no_php: 'Inclua uma tag de abertura PHP no trecho.',
-};
+let currentReport;
+let statusMessage = readyMessage;
+
+function readyMessage() {
+    if (mode.value === 'browser') {
+        const messages = [t('browserReady', inputLimits.browser)];
+        if (localFile?.notUtf8) messages.push(t('invalidPreview'));
+        return messages.join(' ');
+    }
+    return apiEndpoint ? t('serverReady', inputLimits.server) : t('serverUnavailable');
+}
 
 function setStatus(message, isError = false) {
-    status.textContent = message;
+    statusMessage = message;
+    renderStatus();
     status.classList.toggle('error', isError);
+}
+
+function renderStatus() {
+    status.textContent = typeof statusMessage === 'function' ? statusMessage() : t(statusMessage);
+}
+
+function setFilename(name, fallback = 'snippetName') {
+    if (name === undefined) {
+        filename.dataset.i18n = fallback;
+        filename.textContent = t(fallback);
+    } else {
+        delete filename.dataset.i18n;
+        filename.textContent = name;
+    }
+}
+
+function counted(key, count) {
+    return t(key + (count === 1 ? 'One' : 'Many'), { count });
 }
 
 function showProgress(stage) {
@@ -131,11 +108,12 @@ function showProgress(stage) {
         }
     }
     if (current >= 0 && current < steps.length) {
-        setStatus(steps[current].textContent + '…');
+        setStatus(() => t(steps[current].dataset.i18n) + '…');
     }
 }
 
 function resetResults() {
+    currentReport = undefined;
     decoded = '';
     selectedLine = null;
     codeLines = {};
@@ -157,7 +135,7 @@ function resetResults() {
     callPanel.hidden = true;
     callPanel.open = false;
     alertCount.textContent = '';
-    riskStatus.textContent = 'As sugestões de revisão aparecem após a análise estática.';
+    riskStatus.textContent = t('riskReady');
     riskStatus.hidden = false;
     showProgress(null);
 }
@@ -174,8 +152,8 @@ function replaceSource(code, name, selectedLocalFile = undefined) {
     localFile = selectedLocalFile;
     resetResults();
     source.value = code;
-    filename.textContent = name;
-    setStatus(readyMessage());
+    setFilename(name, 'exampleName');
+    setStatus(readyMessage);
 }
 
 function goToLine(panel, number) {
@@ -246,12 +224,6 @@ function renderComparison(original, rewritten, changes) {
     diffSummary.hidden = false;
     originalOutput.scrollTop = 0;
     output.scrollTop = 0;
-    const callsReplaced = changes.filter(change => change.kind === 'call').length;
-    const valuesSimplified = changes.length - callsReplaced;
-    const parts = [];
-    if (callsReplaced) parts.push(callsReplaced + (callsReplaced === 1 ? ' chamada explicitada' : ' chamadas explicitadas'));
-    if (valuesSimplified) parts.push(valuesSimplified + (valuesSimplified === 1 ? ' valor simplificado' : ' valores simplificados'));
-    inferredChanges.textContent = parts.length ? parts.join(' · ') + ' por inferência estática' : '';
     return { original: before.length, decoded: after.length };
 }
 
@@ -265,19 +237,20 @@ for (const [from, to] of [[originalOutput, output], [output, originalOutput]]) {
 
 editOriginal.addEventListener('click', () => {
     resetResults();
-    setStatus(readyMessage());
+    setStatus(readyMessage);
     source.focus();
 });
 
 function describe(finding) {
-    const [category, suggestion, base] = categories[finding.category] ?? ['Revisão manual', 'Revise o trecho e seus argumentos.', 2];
+    const category = Object.hasOwn(categoryPriorities, finding.category) ? finding.category : 'manual';
+    const base = categoryPriorities[category] ?? 2;
     const tainted = finding.note?.match(/(?:^|; )tainted by (.+)$/)?.[1];
     const priority = tainted && base === 2 ? 3 : base;
-    return { category, suggestion, tainted, priority };
+    return { category, tainted, priority };
 }
 
 function groupCount(total, shown) {
-    return shown < total ? shown + ' de ' + total : String(total);
+    return shown < total ? t('groupCount', { shown, total }) : formatNumber(total);
 }
 
 function renderGroup(group, lineCounts, title, labelText, description = '', priority = null) {
@@ -292,14 +265,14 @@ function renderGroup(group, lineCounts, title, labelText, description = '', prio
         const level = document.createElement('span');
         level.className = 'level';
         level.dataset.priority = priority;
-        level.textContent = ['', 'Informativo', 'Revisar', 'Prioridade alta'][priority];
+        level.textContent = t('priority_' + priority);
         summary.append(level);
     }
 
     const counts = [];
-    if (group.views.original) counts.push(group.views.original + ' no original');
-    if (group.views.decoded) counts.push(group.views.decoded + ' no decodificado');
-    if (group.views.unlocated) counts.push(group.views.unlocated + ' sem linha');
+    if (group.views.original) counts.push(t('occurrences_original', { count: group.views.original }));
+    if (group.views.decoded) counts.push(t('occurrences_decoded', { count: group.views.decoded }));
+    if (group.views.unlocated) counts.push(t('occurrences_unlocated', { count: group.views.unlocated }));
     const count = document.createElement('span');
     count.className = 'occurrences';
     count.textContent = counts.join(' · ');
@@ -308,21 +281,22 @@ function renderGroup(group, lineCounts, title, labelText, description = '', prio
 
     const note = document.createElement('p');
     note.className = 'risk-note';
-    note.textContent = description;
-    if (group.inferred) note.append(' Destino inferido a partir dos valores de inicialização.');
-    if (group.omittedLocations) note.append(' Mais ' + group.omittedLocations + ' locais omitidos.');
-    if (note.textContent.trim()) details.append(note);
+    const notes = [description];
+    if (group.inferred) notes.push(t('inferredTarget'));
+    if (group.omittedLocations) notes.push(counted('omittedLocations', group.omittedLocations));
+    note.textContent = notes.filter(Boolean).join(' ');
+    if (note.textContent) details.append(note);
 
-    const roles = { handle: 'abre conexão ou fluxo', configuration: 'configura a transferência', callback: 'operação no callback' };
     for (const { panel, line, context, role } of group.locations) {
         if (!Number.isInteger(line) || line < 1 || line > lineCounts[panel]) continue;
         const jump = document.createElement('button');
         jump.type = 'button';
         jump.className = 'jump';
-        jump.textContent = (panel === 'decoded' ? 'Decodificado' : 'Original') + ' · linha ' + line;
-        if (roles[role]) jump.textContent += ' · ' + roles[role];
+        const roleLabel = t('role_' + role);
+        jump.textContent = t('line_' + panel, { line });
+        if (roleLabel) jump.textContent += ' · ' + roleLabel;
         if (context) {
-            jump.title = context === 'auto-exec' ? 'Escopo principal' : 'Em ' + context.replace(/^in-function:/, '');
+            jump.title = context === 'auto-exec' ? t('mainScope') : t('inContext', { context: context.replace(/^in-function:/, '') });
         }
         jump.addEventListener('click', () => goToLine(panel, line));
         details.append(jump);
@@ -332,40 +306,33 @@ function renderGroup(group, lineCounts, title, labelText, description = '', prio
 }
 
 function renderAlert(finding, lineCounts) {
-    const { category, suggestion, tainted, priority } = describe(finding);
-    const evidence = tainted ? ' Possível fluxo de entrada externa via ' + tainted + '.' : '';
-    return renderGroup(finding, lineCounts, category, finding.label, suggestion + evidence, priority);
+    const { category, tainted, priority } = describe(finding);
+    const notes = [t('suggestion_' + category)];
+    if (tainted) notes.push(t('taintEvidence', { source: tainted }));
+    return renderGroup(finding, lineCounts, t('category_' + category), finding.label, notes.join(' '), priority);
 }
 
 function renderBehavior(group, lineCounts) {
-    const destinations = {
-        literal: 'Destino determinável pela análise estática.',
-        dynamic: 'Destino calculado pelo código.',
-        unknown: 'Destino indeterminado neste trecho.',
-        stderr: 'O fluxo de destino é a saída de erros.',
-        stdout: 'O fluxo de destino é a saída padrão.',
-    };
-    const modes = {
-        append: 'Acrescenta dados ao final.',
-        replace: 'Pode substituir o conteúdo existente.',
-        create: 'Solicita a criação de um novo arquivo.',
-    };
     const notes = [
-        group.hook ? 'Registrado com ' + group.target + '().' : '',
-        destinations[group.destination],
-        group.method ? 'Método configurado como ' + group.method + '.' : '',
-        group.body ? 'Configura dados para o corpo da requisição.' : '',
-        group.conditional_body ? 'O corpo da requisição é configurado condicionalmente.' : '',
-        modes[group.mode],
+        group.hook && t('hookRegistration', { target: group.target }),
+        t('destination_' + group.destination),
+        group.method && t('configuredMethod', { method: group.method }),
+        group.body && t('requestBody'),
+        group.conditional_body && t('conditionalBody'),
+        t('mode_' + group.mode),
     ].filter(Boolean);
-    return renderGroup(group, lineCounts, behaviorLabels[group.kind], group.hook ?? group.target, notes.join(' '));
+    return renderGroup(group, lineCounts, t('behavior_' + group.kind), group.hook ?? group.target, notes.join(' '));
 }
 
-function renderResult(result) {
-    decoded = result.code;
-    const original = localFile?.text ?? source.value;
-    const lineCounts = renderComparison(original, decoded, result.changes ?? []);
-    copy.disabled = Boolean(result.codeTruncated);
+function renderReport({ result, lineCounts }) {
+    const changes = result.changes ?? [];
+    const callsReplaced = changes.filter(change => change.kind === 'call').length;
+    const valuesSimplified = changes.length - callsReplaced;
+    const parts = [];
+    if (callsReplaced) parts.push(counted('callsReplaced', callsReplaced));
+    if (valuesSimplified) parts.push(counted('valuesSimplified', valuesSimplified));
+    inferredChanges.textContent = parts.length ? t('inferenceSummary', { summary: parts.join(' · ') }) : '';
+
     const ordered = [...result.alerts].sort((a, b) => describe(b).priority - describe(a).priority);
     alerts.replaceChildren(...ordered.map(finding => renderAlert(finding, lineCounts)));
     alertCount.textContent = groupCount(result.alertCount, ordered.length);
@@ -382,34 +349,76 @@ function renderResult(result) {
     callCount.textContent = groupCount(result.callCount, result.calls.length);
     calls.replaceChildren(...result.calls.map(group => renderGroup(group, lineCounts, '', group.target)));
     if (result.inspectionSkipped) {
-        riskStatus.textContent = 'A inspeção de riscos foi omitida porque o código excedeu o limite de análise.';
+        riskStatus.textContent = t('inspectionSkipped');
     } else if (result.inspectionPartial) {
-        const messages = [result.inspectionFlowLimited === undefined
-            ? 'Inspeção parcial. Foram verificadas chamadas e construções de risco, sem rastrear fluxos de dados.'
-            : 'Inspeção parcial com rastreamento estático de possíveis fluxos de dados.'];
-        if (result.inspectionBudgetReached) messages.push('O limite de análise deixou trechos sem inspeção.');
-        if (result.inspectionFlowLimited) messages.push('O limite de rastreamento deixou alguns fluxos sem verificação.');
-        if (result.alertCount === 0) messages.push('Nenhum alerta nos trechos inspecionados.');
-        if (result.alertCount > ordered.length) messages.push('Exibindo ' + ordered.length + ' grupos de alertas.');
+        const messages = [t(result.inspectionFlowLimited === undefined ? 'inspectionPartial' : 'inspectionPartialWithFlow')];
+        if (result.inspectionBudgetReached) messages.push(t('inspectionBudgetReached'));
+        if (result.inspectionFlowLimited) messages.push(t('inspectionFlowLimited'));
+        if (result.alertCount === 0) messages.push(t('noPartialAlerts'));
+        if (result.alertCount > ordered.length) messages.push(t('visibleAlerts', { count: ordered.length }));
         riskStatus.textContent = messages.join(' ');
     } else if (result.alertCount === 0) {
         riskStatus.textContent = result.limitedLocations
-            ? 'A análise do código decodificado teve cobertura limitada.'
-            : 'Nenhum alerta identificado pelas regras estáticas.';
+            ? t('limitedCoverage')
+            : t('noAlerts');
     } else {
         const messages = [];
-        if (result.limitedLocations) messages.push('Alguns trechos decodificados podem aparecer sem uma linha clicável.');
-        if (result.alertCount > ordered.length) messages.push('Exibindo ' + ordered.length + ' grupos de alertas.');
+        if (result.limitedLocations) messages.push(t('limitedLocations'));
+        if (result.alertCount > ordered.length) messages.push(t('visibleAlerts', { count: ordered.length }));
         riskStatus.textContent = messages.join(' ');
-        riskStatus.hidden = messages.length === 0;
     }
+    riskStatus.hidden = !riskStatus.textContent;
+}
+
+function renderResult(result) {
+    decoded = result.code;
+    const original = localFile?.text ?? source.value;
+    const lineCounts = renderComparison(original, decoded, result.changes ?? []);
+    copy.disabled = Boolean(result.codeTruncated);
+    currentReport = { result, lineCounts };
+    renderReport(currentReport);
     showProgress('done');
-    const messages = [result.codeTruncated ? 'Prévia parcial do código decodificado.' : 'Análise concluída.'];
-    if (original.split('\n', originalPreviewLines + 1).length > originalPreviewLines) {
-        messages.push('A comparação mostra as primeiras 20.001 linhas do original.');
+    const previewLimited = original.split('\n', originalPreviewLines + 1).length > originalPreviewLines;
+    const usedOriginalBytes = localFile?.notUtf8;
+    setStatus(() => {
+        const messages = [t(result.codeTruncated ? 'truncatedResult' : 'analysisDone')];
+        if (previewLimited) messages.push(t('limitedPreview', { lines: originalPreviewLines }));
+        if (usedOriginalBytes) messages.push(t('originalBytes'));
+        return messages.join(' ');
+    });
+}
+
+function applyLanguage(value, remember = false) {
+    setLanguage(value, remember);
+    document.documentElement.lang = value;
+    languageSelect.value = value;
+    for (const element of document.querySelectorAll('[data-i18n]')) {
+        element.textContent = t(element.dataset.i18n);
     }
-    if (localFile?.notUtf8) messages.push('A análise usou os bytes originais do arquivo.');
-    setStatus(messages.join(' '));
+    for (const element of document.querySelectorAll('[data-i18n-label]')) {
+        element.setAttribute('aria-label', t(element.dataset.i18nLabel));
+    }
+    renderStatus();
+    if (currentReport) {
+        const expanded = [...document.querySelectorAll('.report-list details')].map(details => details.open);
+        renderReport(currentReport);
+        document.querySelectorAll('.report-list details').forEach((details, index) => {
+            details.open = expanded[index];
+        });
+    } else {
+        riskStatus.textContent = t('riskReady');
+    }
+}
+
+function setError(error, limits, line) {
+    if (error === 'input_limit') {
+        setStatus(() => t('inputLimit', limits), true);
+    } else if (error === 'syntax' && line > 0) {
+        setStatus(() => t('syntaxLine', { line }), true);
+    } else {
+        const key = error === 'connection' && browserAvailable ? 'error_connectionWithBrowser' : 'error_' + error;
+        setStatus(t(key) ? key : 'error_analysis_failed', true);
+    }
 }
 
 async function* readEvents(stream) {
@@ -497,7 +506,7 @@ async function* browserEvents(bytes, largeInput) {
 mode.addEventListener('change', () => {
     resetResults();
     lockInput(false);
-    setStatus(readyMessage());
+    setStatus(readyMessage);
 });
 
 form.addEventListener('submit', async event => {
@@ -507,7 +516,7 @@ form.addEventListener('submit', async event => {
     const inBrowser = mode.value === 'browser';
     const limits = inputLimits[mode.value];
     if (!inBrowser && localFile?.notUtf8) {
-        setStatus(errors.encoding, true);
+        setError('encoding');
         return;
     }
     const code = localFile?.text ?? source.value;
@@ -515,13 +524,13 @@ form.addEventListener('submit', async event => {
     const lines = code.split('\n', limits.lines + 1).length;
     const empty = code.trim() === '';
     if (empty || bytes.length > limits.bytes || lines > limits.lines) {
-        setStatus(empty ? errors.empty : inputLimitMessage(limits), true);
+        setError(empty ? 'empty' : 'input_limit', limits);
         return;
     }
 
     lockInput(true);
     const largeInput = bytes.length > inputLimits.server.bytes || lines > inputLimits.server.lines;
-    setStatus(inBrowser ? 'Preparando o analisador no navegador…' : 'Enviando código…');
+    setStatus(inBrowser ? 'startingBrowser' : 'sendingCode');
     try {
         let terminal;
         for await (const record of inBrowser ? browserEvents(bytes, largeInput) : serverEvents(bytes)) {
@@ -535,20 +544,18 @@ form.addEventListener('submit', async event => {
             renderResult(terminal.result);
         } else {
             showProgress(null);
-            const syntax = terminal?.line > 0 ? 'Erro de sintaxe na linha ' + terminal.line + '.' : 'Erro de sintaxe no código PHP.';
-            const failure = terminal?.error === 'input_limit' ? inputLimitMessage(limits) : errors[terminal?.error];
-            setStatus(terminal?.error === 'syntax' ? syntax : (failure ?? errors.analysis_failed), true);
+            setError(terminal?.error, limits, terminal?.line);
         }
     } catch {
         showProgress(null);
-        setStatus(errors[inBrowser ? 'browser_failed' : 'connection'], true);
+        setError(inBrowser ? 'browser_failed' : 'connection');
     } finally {
         lockInput(false);
     }
 });
 
 example.addEventListener('click', () => {
-    replaceSource("<?php\n\n$name = base64_decode('cmV2aWV3LnR4dA==');\n$note = $_POST['note'];\nfile_put_contents($name, $note);\n", 'Exemplo PHP');
+    replaceSource("<?php\n\n$name = base64_decode('cmV2aWV3LnR4dA==');\n$note = $_POST['note'];\nfile_put_contents($name, $note);\n");
 });
 chooseFile.addEventListener('click', () => file.click());
 file.addEventListener('change', async () => {
@@ -557,7 +564,7 @@ file.addEventListener('change', async () => {
     if (!selected) return;
     const limits = inputLimits[mode.value];
     if (selected.size > limits.bytes) {
-        setStatus(inputLimitMessage(limits), true);
+        setError('input_limit', limits);
         return;
     }
     lockInput(true);
@@ -575,25 +582,27 @@ file.addEventListener('change', async () => {
         }
         replaceSource(text, selected.name, inBrowser ? { text, bytes, notUtf8 } : undefined);
     } catch {
-        setStatus(errors.encoding, true);
+        setError('encoding');
     } finally {
         lockInput(false);
     }
 });
 source.addEventListener('input', () => {
     localFile = undefined;
-    filename.textContent = 'Trecho PHP';
+    setFilename();
     resetResults();
-    setStatus(readyMessage());
+    setStatus(readyMessage);
 });
 copy.addEventListener('click', async () => {
     try {
         await navigator.clipboard.writeText(decoded);
-        setStatus('Código decodificado copiado.');
+        setStatus('copied');
     } catch {
-        setStatus('Não foi possível copiar automaticamente. Selecione o código para copiá-lo.', true);
+        setStatus('copyFailed', true);
     }
 });
 
+applyLanguage(preferredLanguage());
 lockInput(false);
-setStatus(readyMessage());
+languageSelect.hidden = false;
+languageSelect.addEventListener('change', () => applyLanguage(languageSelect.value, true));
