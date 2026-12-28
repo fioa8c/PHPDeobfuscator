@@ -22,7 +22,7 @@ function usage() {
 PHP source-code deobfuscator.
 
 Usage:
-  php {$script} -f <file> [-t] [-o] [-a] [-j] [-c] [-x] [-e] [-u] [-r]
+  php {$script} -f <file> [-t] [-o] [-a] [-j] [-c] [-x] [-e] [-u] [-r] [-z]
   php {$script} -h
 
 Options:
@@ -42,6 +42,9 @@ Options:
              evidence-backed renames; unexplained names are left untouched.
              Conservative: skips any scope using variable-variables, \$GLOBALS,
              global, extract/compact or closures. Best combined with -u.
+  -z         Rebuild PHP from functions that z5encrypt turned into bytecode.
+             Only reads bytes, never runs them. Needs the original file: a
+             reformatted copy loses the key of its second program.
   -o         Annotate each reduced expression with its original source.
   -a         Append a security-analysis report in text form.
   -j         Append a security-analysis report in JSON form.
@@ -59,7 +62,7 @@ $nodeDumper = new PhpParser\NodeDumper();
 if (php_sapi_name() == 'cli') {
     // stdout carries the deobfuscated source; keep PHP diagnostics off it.
     ini_set('display_errors', 'stderr');
-    $opts = getopt('tof:ajhcxeur');
+    $opts = getopt('tof:ajhcxeurz');
     // Explicit help, or run with no arguments at all: print usage to stdout, exit 0.
     if (isset($opts['h']) || ($_SERVER['argc'] ?? 1) <= 1) {
         echo usage();
@@ -83,6 +86,17 @@ if (php_sapi_name() == 'cli') {
     $removeDeadCode = isset($opts['u']);
     $renameVars = isset($opts['r']);
     $rawInput = file_get_contents($filename);
+    $staticInput = $rawInput;
+    if (isset($opts['z'])) {
+        $disassembler = new PHPDeobfuscator\Z5\Disassembler();
+        $staticInput = $disassembler->rewrite($rawInput) ?? $rawInput;
+        foreach ($disassembler->notes() as $note) {
+            fwrite(STDERR, "Note: z5encrypt: {$note}\n");
+        }
+        if ($staticInput === $rawInput && !$disassembler->notes()) {
+            fwrite(STDERR, "Note: z5encrypt: no virtual machine found\n");
+        }
+    }
     if (isset($opts['e'])) {
         $peelError = null;
         $peeled = peelEvalLayers($rawInput, $filename, $stripComments, $executePure, $removeDeadCode, $renameVars, $peelError);
@@ -92,7 +106,7 @@ if (php_sapi_name() == 'cli') {
             fwrite(STDERR, "Note: eval-hook peeling did not run ({$peelError}); using static output.\n");
         }
     }
-    list($tree, $code) = deobfuscate($rawInput, $filename, $orig, $stripComments, $executePure, $removeDeadCode, $renameVars);
+    list($tree, $code) = deobfuscate($staticInput, $filename, $orig, $stripComments, $executePure, $removeDeadCode, $renameVars);
     if (!isset($opts['e'])) {
         echo $code, "\n";
     }
