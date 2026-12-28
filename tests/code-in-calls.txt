@@ -1,0 +1,150 @@
+INPUT
+assert("eval(base64_decode('c3lzdGVtKCRfUE9TVFsnYyddKTs='))");
+OUTPUT
+assert(eval /* PHPDeobfuscator eval output */ {
+    system($_POST['c']);
+});
+INPUT
+$f = "ass" . "ert";
+@$f("eval(\$_POST['c']);");
+OUTPUT
+$f = "assert";
+@assert(eval($_POST['c']));
+INPUT
+$x = "old";
+assert("eval('\$x = \"new\";')");
+echo $x;
+OUTPUT
+$x = "old";
+assert(eval /* PHPDeobfuscator eval output */ {
+    $x = "new";
+});
+echo "new";
+INPUT
+assert("system('id'); eval('evil();')");
+assert("eval('good();'); evil()");
+assert("eval('good();') || evil()");
+assert("not php (");
+OUTPUT
+assert("system('id'); eval('evil();')");
+assert("eval('good();'); evil()");
+assert("eval('good();') || evil()");
+assert("not php (");
+INPUT
+$a = "old";
+$b = "old";
+assert($_POST["c"]);
+echo $a;
+$c = "old";
+assert("\$c = 'new'");
+echo $c;
+OUTPUT
+$a = "old";
+$b = "old";
+assert($_POST["c"]);
+echo $a;
+$c = "old";
+assert("\$c = 'new'");
+echo $c;
+INPUT
+$a = "old";
+preg_replace("/x/e", $_POST["c"], "x");
+echo $a;
+$b = "old";
+preg_replace("{x}ie", $_POST["c"], "x");
+echo $b;
+OUTPUT
+$a = "old";
+preg_replace("/x/e", $_POST["c"], "x");
+echo $a;
+$b = "old";
+preg_replace("{x}ie", $_POST["c"], "x");
+echo $b;
+INPUT
+$a = "old";
+assert($_POST["n"] > 1);
+assert(is_string($_POST["n"]));
+assert(!$q);
+preg_replace("/e/i", $_POST["c"], "x");
+preg_replace($_POST["p"], "x", "x");
+echo $a;
+OUTPUT
+$a = "old";
+assert($_POST["n"] > 1);
+assert(is_string($_POST["n"]));
+assert(!$q);
+preg_replace("/e/i", $_POST["c"], "x");
+preg_replace($_POST["p"], "x", "x");
+echo "old";
+INPUT
+$t = "abc";
+assert($_POST["c"]);
+echo $t[1] . $t[2];
+OUTPUT
+$t = "abc";
+assert($_POST["c"]);
+echo "bc";
+INPUT
+$a = "old";
+while ($q) {
+    echo $a;
+    assert($_POST["c"]);
+}
+$b = "old";
+foreach ($q as $v) {
+    echo $b;
+    preg_replace("/x/e", $v, "x");
+}
+OUTPUT
+$a = "old";
+while ($q) {
+    echo $a;
+    assert($_POST["c"]);
+}
+$b = "old";
+foreach ($q as $v) {
+    echo $b;
+    preg_replace("/x/e", $v, "x");
+}
+INPUT
+$x = "old";
+$y = "old";
+$q && eval(base64_decode("JHggPSAibmV3IjsgZWNobyAkeDs="));
+echo $x, $y;
+OUTPUT
+$x = "old";
+$y = "old";
+$q && eval /* PHPDeobfuscator eval output */ {
+    $x = "new";
+    echo "new";
+};
+echo $x, $y;
+INPUT
+$x = "old";
+isset($q) or @assert("eval(base64_decode('JHggPSAibmV3IjsgZWNobyAkeDs='))");
+echo $x;
+$z = "old";
+$r = $q ? eval(base64_decode("ZWNobyAxOyBlY2hvIDI7")) : $z . "!";
+$r = $q ? eval(base64_decode("JHogPSAibmV3IjsgZWNobyAkejs=")) : $z . "!";
+OUTPUT
+$x = "old";
+isset($q) or @assert(eval /* PHPDeobfuscator eval output */ {
+    $x = "new";
+    echo "new";
+});
+echo $x;
+$z = "old";
+$r = $q ? eval /* PHPDeobfuscator eval output */ {
+    echo 1;
+    echo 2;
+} : "old!";
+$r = $q ? eval /* PHPDeobfuscator eval output */ {
+    $z = "new";
+    echo "new";
+} : $z . "!";
+INPUT
+($md5 = $_POST["k"]) && @preg_replace("/ad/e", "@" . str_rot13("riny") . '($md5)', "add");
+false && eval(base64_decode("ZWNobyAxOyBlY2hvIDI7"));
+OUTPUT
+($md5 = $_POST["k"]) && @preg_replace("/ad/", @eval($md5), "add");
+false;

@@ -3,6 +3,7 @@
 namespace PHPDeobfuscator\Reducer;
 
 use PhpParser\Node\Expr;
+use PhpParser\Node\Scalar;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt;
 
@@ -176,6 +177,36 @@ class EvalReducer extends AbstractReducer
         } finally {
             $this->depth--;
         }
+    }
+
+    /**
+     * Reduce code that is evaluated as `return $code;`, if all of it is one
+     * eval(). Null for anything else: only the first expression would run, so
+     * the rest must not look as if it did.
+     */
+    public function runSingleEval(string $code): ?Expr
+    {
+        $tree = $this->parseCode("return $code;");
+        $return = array_shift($tree);
+        $expr = $return instanceof Stmt\Return_ ? $return->expr : null;
+        if ($expr instanceof Expr\ErrorSuppress) {
+            $expr = $expr->expr;
+        }
+        foreach ($tree as $stmt) {
+            if (!($stmt instanceof Stmt\Nop)) {
+                return null;
+            }
+        }
+        if (!($expr instanceof Expr\Eval_)) {
+            return null;
+        }
+        // Not counted as a level of depth: the eval inside counts itself.
+        $opened = $this->deobfTree(array(new Stmt\Return_($expr)))[0]->expr ?? null;
+        if ($opened === null || $opened instanceof EvalBlock || $opened instanceof Expr\Eval_) {
+            return $opened;
+        }
+        // runEval() returns a body of one expression without its block. A constant says nothing.
+        return $opened instanceof Scalar ? null : new EvalBlock(array(new Stmt\Expression($opened)));
     }
 
 }

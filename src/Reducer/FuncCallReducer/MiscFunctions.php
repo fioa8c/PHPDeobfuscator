@@ -28,8 +28,35 @@ class MiscFunctions implements FunctionReducer
             'reset',
             'create_function',
             'array_map',
-            'constant'
+            'constant',
+            'assert'
         );
+    }
+
+    /**
+     * Before PHP 8, assert("code") runs `return code;` in the current scope.
+     * Open it when the code is a single eval(), the shape that hides payloads.
+     * assert() stays around the result, so its return value is still the call's.
+     */
+    private function openAssert($code, FuncCall $node): ?FuncCall
+    {
+        if (!is_string($code) || stripos($code, 'eval') === false
+            || !Utils::isSideEffectFree($node->args[0]->value)) {
+            return null;
+        }
+        $oldScope = $this->resolver->cloneScope();
+        try {
+            $opened = $this->evalReducer->runSingleEval($code);
+        } catch (\Throwable $e) {
+            $opened = null; // not PHP code: leave the call as written
+        }
+        if ($opened === null) {
+            $this->resolver->resetScope($oldScope);
+            return null;
+        }
+        $args = $node->args;
+        $args[0] = new Node\Arg($opened);
+        return new FuncCall($node->name, $args);
     }
 
     /**
@@ -67,6 +94,8 @@ class MiscFunctions implements FunctionReducer
                 return $this->staticArrayMap($args[0], $args[1]);
         case 'constant':
             return $this->constantFetch($args[0]);
+        case 'assert':
+            return isset($args[0]) ? $this->openAssert($args[0], $node) : null;
         }
     }
 
