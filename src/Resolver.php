@@ -55,6 +55,8 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     private \WeakMap $conditionalOperands;
     /** @var \WeakMap<Expr, array{?array, ?array}> variables written and bound to references */
     private \WeakMap $conditionalWrites;
+    /** @var \WeakMap<Expr, string> which operand of a conditional runs code and was visited */
+    private \WeakMap $conditionalCode;
 
     /** @var array<string, \PhpParser\Node\Stmt\Function_> */
     private array $userFunctions = [];
@@ -71,6 +73,7 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         $this->globalEffects = new GlobalEffects();
         $this->conditionalOperands = new \WeakMap();
         $this->conditionalWrites = new \WeakMap();
+        $this->conditionalCode = new \WeakMap();
         $this->scope = null;
         $this->newScope('global');
         $this->scope->setSuperGlobal('GLOBALS', new GlobalVarArray($this));
@@ -246,6 +249,9 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             // their value (null => unanalysable => mark every variable mutable).
             $this->setCurrentVarsMutable($this->branchMutatedNames($node));
         }
+        if ($node instanceof Expr) {
+            $this->forgetConditionalCode($node);
+        }
         if (isset($this->conditionalWrites[$node])) {
             [$names, $aliases] = $this->conditionalWrites[$node];
             unset($this->conditionalWrites[$node]);
@@ -280,11 +286,21 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             // This operand may run.
         }
 
+        $this->forgetConditionalCode($conditional); // of the other arm
         // Preserve a possibly executed write in the source without treating
         // it as an assignment in the other arm or as a known value afterward.
         $names = [];
         $known = $this->collectMutations($operand, $names);
-        if ($known && !$names) {
+        if ($known && !array_diff($names, [self::RUNS_CODE])) {
+            if ($names) {
+                // `$ok && eval(base64_decode(...))`: skipping it would hide the
+                // payload. What the code writes is only known once it is open.
+                $this->conditionalCode[$conditional] = match (true) {
+                    $conditional instanceof Expr\Ternary => $operand === $conditional->if ? 'if' : 'else',
+                    $conditional instanceof Expr\AssignOp\Coalesce => 'expr',
+                    default => 'right',
+                };
+            }
             return false;
         }
         $aliases = (!$known || in_array(self::BINDS_REFERENCE, $names, true))
@@ -296,6 +312,22 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             $aliases !== null && $previousAliases !== null ? array_merge($previousAliases, $aliases) : null,
         ];
         return true;
+    }
+
+    /** The visited operand held code that may not run: whatever it wrote is uncertain. */
+    private function forgetConditionalCode(Expr $conditional): void
+    {
+        if (!isset($this->conditionalCode[$conditional])) {
+            return;
+        }
+        $operand = $conditional->{$this->conditionalCode[$conditional]};
+        unset($this->conditionalCode[$conditional]);
+        $names = [];
+        $known = $this->collectMutations($operand, $names);
+        $aliases = (!$known || in_array(self::BINDS_REFERENCE, $names, true))
+            ? $this->conditionalAliases($operand)
+            : [];
+        $this->forgetConditionalWrites($known ? $names : null, $aliases);
     }
 
     /** Names that may be bound to each other, or null for a dynamic reference target. */
@@ -486,6 +518,63 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
     }
 
     /**
+     * The argument that a call runs as code in the current scope, as old PHP
+     * does for assert($string) and preg_replace('/x/e', $code, ...). Null if it
+     * runs none, or if the pattern is unknown.
+     */
+    private function codeRunBy(Expr\FuncCall $call, ?string $callee): ?Expr
+    {
+        $name = $call->name instanceof Node\Name ? Utils::resolvedFunctionName($call->name)
+            : strtolower(ltrim((string) $callee, '\\'));
+        if (!in_array($name, ['assert', 'preg_replace', 'preg_filter'], true)
+            || !$call->args || !Utils::hasPositionalArguments($call)) {
+            return null;
+        }
+        $first = $call->args[0]->value;
+        if ($name === 'assert') {
+            return $this->isTest($first) ? null : $first;
+        }
+        $pattern = $first instanceof Node\Scalar\String_ ? $first->value : null;
+        try {
+            $pattern = $pattern ?? Utils::getValue($first);
+        } catch (Exceptions\BadValueException $e) {
+            return null;
+        }
+        return isset($call->args[1]) && $this->hasEvalModifier($pattern) ? $call->args[1]->value : null;
+    }
+
+    /** An expression that is never a string, such as the condition of an ordinary assert(). */
+    private function isTest(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\FuncCall && $expr->name instanceof Node\Name) {
+            return preg_match('/^(is_\w+|in_array|\w+_exists)$/D', $expr->name->toLowerString()) === 1;
+        }
+        return $expr instanceof Expr\BooleanNot || $expr instanceof Expr\Isset_ || $expr instanceof Expr\Empty_
+            || $expr instanceof Expr\Instanceof_ || $expr instanceof Expr\Cast\Bool_
+            || ($expr instanceof Expr\ConstFetch && in_array($expr->name->toLowerString(), ['true', 'false', 'null'], true))
+            || ($expr instanceof Expr\BinaryOp && in_array($expr->getOperatorSigil(), [
+                '==', '!=', '===', '!==', '<', '<=', '>', '>=', '&&', '||', 'and', 'or', 'xor',
+            ], true));
+    }
+
+    /** @param mixed $pattern a pattern, or an array of them */
+    private function hasEvalModifier($pattern): bool
+    {
+        foreach (is_array($pattern) ? $pattern : [$pattern] as $regex) {
+            $regex = is_string($regex) ? ltrim($regex) : '';
+            if ($regex === '') {
+                continue;
+            }
+            $close = ['(' => ')', '[' => ']', '{' => '}', '<' => '>'][$regex[0]] ?? $regex[0];
+            $end = strrpos($regex, $close);
+            if ($end !== false && $end > 0 && strpos($regex, 'e', $end + 1) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * A call that stays in the output may write its by-reference arguments
      * (`sort($z)`) and the globals of the functions it runs: their old values
      * are gone.
@@ -498,6 +587,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
         $callee = null;
         if ($call instanceof Expr\FuncCall && $call->name instanceof Expr) {
             $callee = $this->functionName($this->resolveValue($call->name));
+        }
+        $code = $call instanceof Expr\FuncCall ? $this->codeRunBy($call, $callee) : null;
+        if ($code !== null) {
+            $this->forgetVariables($code);
         }
         $written = $this->globalEffects->writtenArguments($call, $callee);
         if ($written === null) {
@@ -888,6 +981,10 @@ class Resolver extends \PhpParser\NodeVisitorAbstract
             if ($node instanceof Expr\FuncCall && $node->name instanceof Expr\Variable && is_string($node->name->name)) {
                 // Not visited yet when looking ahead: use the variable itself.
                 $callee = $this->functionName($this->scope->getVariable($node->name->name));
+            }
+            $code = $node instanceof Expr\FuncCall ? $this->codeRunBy($node, $callee) : null;
+            if ($code !== null) {
+                array_push($names, self::RUNS_CODE, ...DecodingUses::writtenByCode($code));
             }
             $written = $this->globalEffects->writtenArguments($node, $callee);
             if ($written === null) {
