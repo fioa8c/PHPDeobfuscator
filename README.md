@@ -62,7 +62,7 @@ changing the source.
 ### CLI
 
 ```
-php index.php -f filename [-t] [-o] [-a] [-j] [-c] [-x] [-e] [-u] [-r]
+php index.php -f filename [-t] [-o] [-a] [-j] [-c] [-x] [-e] [-u] [-r] [-z]
 
 required arguments:
 
@@ -79,6 +79,7 @@ optional arguments:
 -e    Capture nested eval layers with the optional php-eval-hook extension
 -u    Remove unused assignments when the analysis can prove they are safe to drop
 -r    Rename obfuscated variables when the code makes their role clear
+-z    Rebuild PHP from functions that z5encrypt turned into bytecode (reads bytes, runs nothing)
 ```
 
 `-h`, or running with no arguments, prints usage.

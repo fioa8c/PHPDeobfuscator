@@ -10,7 +10,7 @@ PHP source-code deobfuscator that statically reduces obfuscated PHP by symbolica
 
 - Install deps: `composer install`
 - Run the test suite: `php test.php` (preferred: `php -d error_reporting=E_ALL test.php`). The script discovers every `tests/*.txt` file, runs each `INPUT`/`OUTPUT` block through the full pipeline, and prints `pass`/`failed` per case. There is no PHPUnit, no `--filter`; to run a single case temporarily edit `test.php` or move other test files aside.
-- Deobfuscate a file from CLI: `php index.php -f <file> [-t] [-o] [-a] [-j] [-c] [-x] [-e] [-u] [-r]` (`-t` dumps the resulting node tree; `-o` annotates each reduced expression with its original source; `-a`/`-j` append a security-analysis report in text/JSON; `-c` strips the input's comments, running before any pass so `-o`/`-a` annotations are preserved; `-x` enables sandboxed execution of provably pure user functions — see **Pure-function execution** below; `-e` dynamically peels nested `eval()` layers by running the sample under the php-eval-hook extension — see **Eval-hook peeling** below; `-u` removes dead code the reduced program no longer uses — see **Dead-code elimination** below; `-r` gives obfuscated-looking variables evidence-backed readable names — see **Variable renaming** below). `-h`, or running with no args, prints usage; a missing/unreadable `-f` prints an error plus usage to stderr and exits non-zero (`usage()` lives in `index.php`).
+- Deobfuscate a file from CLI: `php index.php -f <file> [-t] [-o] [-a] [-j] [-c] [-x] [-e] [-u] [-r] [-z]` (`-t` dumps the resulting node tree; `-o` annotates each reduced expression with its original source; `-a`/`-j` append a security-analysis report in text/JSON; `-c` strips the input's comments, running before any pass so `-o`/`-a` annotations are preserved; `-x` enables sandboxed execution of provably pure user functions — see **Pure-function execution** below; `-e` dynamically peels nested `eval()` layers by running the sample under the php-eval-hook extension — see **Eval-hook peeling** below; `-u` removes dead code the reduced program no longer uses — see **Dead-code elimination** below; `-r` gives obfuscated-looking variables evidence-backed readable names — see **Variable renaming** below; `-z` rebuilds PHP from z5encrypt bytecode — see **z5encrypt disassembly** below). `-h`, or running with no args, prints usage; a missing/unreadable `-f` prints an error plus usage to stderr and exits non-zero (`usage()` lives in `index.php`).
 - Web entrypoint: `index.php` also serves a simple textarea form when accessed via SAPI.
 - Docker: `docker build -t phpdeobf . && docker run --rm phpdeobf` runs `php index.php` inside the container.
 
@@ -137,6 +137,35 @@ are never merged (`$decoded` present ⇒ the new one becomes `$decoded2`). Becau
 it runs on the reduced AST, a `$$k` the reducer already resolved to a concrete
 `$name` is renamed consistently with every other occurrence; only a `$$k` still
 unresolved at the end is a hazard. Fixture coverage: `tests/rename-vars.txt`.
+
+### z5encrypt disassembly (`src/Z5/`, opt-in via `-z`)
+
+Off by default. z5encrypt turns each function into bytecode plus a small virtual
+machine (`while` + `switch`) that runs it, so the normal pipeline can only show the
+machine. `-z` rewrites the **original source** first and passes the result to the
+normal pipeline. It only reads bytes: nothing from the sample is executed.
+
+- `Disassembler` is the entry point: `rewrite()` returns the new source, or null if
+  nothing was replaced, and `notes()` says what was left out (the CLI prints them to stderr).
+- `Machine` recognises the loop, its handlers, name tables and the role of each variable.
+  Operation numbers and names differ per file, so nothing is matched by number or name.
+- `Program` splits the bytecode into instructions and decrypts the constants. Each one
+  carries its own AES-128-ECB key.
+- `Unlocker` computes the key of the second program, which replaces the first. The key is a
+  hash of the function's own source lines, so a reformatted or edited sample loses it;
+  then only the first program is shown, with a note.
+- `Lifter` specialises each handler's AST with the decoded operands and follows the
+  jumps, including flattened ones whose target sits in a register. `Tidier` removes
+  the leftover registers and jumps.
+
+Anything not understood throws `UnsupportedProgram`: that function stays as written.
+A memory-limit fatal cannot be caught, so sizes and steps are bounded beforehand
+(`Program::MAX_*`, `Lifter::MAX_STEPS`/`MAX_KNOWN`, `Unlocker::affordable()`): a builtin
+added to `Unlocker::PURE` whose result can outgrow its input needs a rule there.
+Accepted differences from the machine are listed on the `Lifter` class. Needs the
+`openssl` and `zlib` extensions. The output still has `goto`s and the packer's own
+anti-debugging code. Coverage: `tests/z5-disassembler.php`, which builds harmless
+programs for both known machine formats and compares their output before and after.
 
 ### Reducers
 

@@ -85,6 +85,7 @@ the input is present. Correctly left as-is today. ~a handful in the sample.
 `\xNN`. Some `pack()` calls have computed args (runtime); the fully-literal ones
 could fold if `pack`/`unpack` coverage in the `-x` path is widened. Small,
 narrow payoff; do only if z5encrypt specifically matters.
+(Superseded: `-z` disassembles z5encrypt bytecode, see `src/Z5/`.)
 
 ## Adjacent, higher-leverage than more decoding: triage precision
 ~21% of the still-HEAVY set are scorer false-positives — legitimate libraries

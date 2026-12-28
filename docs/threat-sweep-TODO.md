@@ -259,7 +259,7 @@ flag "eval of data keyed by request/remote input" explicitly.
   be known without being printed).
 - "Reverse-engineer the z5encrypt VM" — 3 files in the whole corpus, and an
   opcode-loop VM. Deprioritised; the eval hook captures its layers but they
-  are per-opcode fragments.
+  are per-opcode fragments. (Done later, statically: the `-z` option.)
 - "`-x` will crack the decoder families" — it does for isolated decoders but
   changes the outcome for <1% of the corpus; the multi-layer eval chains
   dominate and need dynamic peeling.

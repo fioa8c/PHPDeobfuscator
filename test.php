@@ -242,7 +242,7 @@ foreach ($readCases as $i => $case) {
     }
 }
 
-foreach (['static-calls.php', 'decode-quality.php'] as $testfile) {
+foreach (['static-calls.php', 'decode-quality.php', 'z5-disassembler.php'] as $testfile) {
     foreach (require __DIR__ . '/tests/' . $testfile as $name => $passed) {
         echo 'Test ' . $name . ($passed ? " pass\n" : " failed\n");
         $failures += (int) !$passed;
